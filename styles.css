@@ -769,3 +769,216 @@ body {
   .account-summary { width: 100%; justify-content: space-between; }
   .acct-item { text-align: left; }
 }
+
+/* Universal Smartphone / Mobile Layout (kompatibel semua ukuran layar HP) */
+@media (max-width: 640px) {
+  html, body {
+    overflow-x: hidden;
+    font-size: 12.5px;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  .app-shell {
+    padding: 8px 8px calc(18px + env(safe-area-inset-bottom, 0px));
+    gap: 8px;
+  }
+
+  .panel {
+    padding: 10px;
+    border-radius: 10px;
+  }
+
+  /* Header & Session Controls */
+  .topbar {
+    padding: 10px;
+    gap: 10px;
+  }
+  .brand { width: 100%; }
+  .brand-badge { width: 34px; height: 34px; font-size: 11px; flex-shrink: 0; }
+  .brand-title { font-size: 14.5px; }
+  .brand-sub { font-size: 10px; }
+
+  .session-panel {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .stat-chip {
+    min-width: 0;
+    padding: 5px 7px;
+  }
+  .chip-label { font-size: 9px; }
+  .chip-value {
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .session-controls {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .session-controls .btn {
+    flex: 1 1 auto;
+    min-height: 36px;
+    padding: 7px 10px;
+    font-size: 11.5px;
+    text-align: center;
+  }
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 5px 10px;
+    font-size: 10px;
+  }
+
+  .account-summary {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+  }
+  .acct-item {
+    text-align: left;
+    min-width: 0;
+  }
+  .acct-label { font-size: 9.5px; }
+  .acct-value {
+    font-size: 11px;
+    word-break: break-word;
+  }
+
+  /* Ticker Strip */
+  .ticker-strip {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 7px 9px;
+    font-size: 11px;
+  }
+  .ts-text {
+    order: 3;
+    flex: 1 0 100%;
+    white-space: normal;
+    line-height: 1.35;
+  }
+  .ts-foreign {
+    margin-left: auto;
+    font-size: 10.5px;
+  }
+
+  /* Urutan mobile: Grafik di atas, Order di tengah, Screener di bawah */
+  .center-column { order: 1; }
+  .order-panel { order: 2; }
+  .market-list-panel { order: 3; }
+
+  /* Grafik */
+  .chart-canvas-wrap {
+    height: 260px;
+    touch-action: pan-y;
+  }
+  .chart-toolbar { gap: 8px; }
+  .ct-row h2 { font-size: 16px; }
+  .ct-price { font-size: 18px; }
+  .ct-change { font-size: 11.5px; }
+  .chart-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .segmented {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .seg-btn {
+    padding: 6px 8px;
+    font-size: 10.5px;
+    white-space: nowrap;
+  }
+  .ohlc-bar {
+    gap: 8px;
+    font-size: 10px;
+    padding: 5px 8px;
+  }
+  .ohlc-label { margin-left: 0; }
+
+  /* Tab scroll horizontal agar tidak menumpuk sempit */
+  .tab-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .tab-bar::-webkit-scrollbar { display: none; }
+  .tab-btn {
+    flex: 0 0 auto;
+    font-size: 11.5px;
+    padding: 6px 10px;
+  }
+
+  /* Order panel & input nyaman disentuh (min font 16px cegah auto-zoom iOS) */
+  .field-input {
+    font-size: 16px !important;
+    min-height: 38px;
+  }
+  .compact-input {
+    font-size: 14px !important;
+    min-height: 34px;
+  }
+  .btn-step { min-height: 38px; }
+  .side-tab, .otype-btn, .rtab-btn {
+    min-height: 36px;
+    font-size: 11.5px;
+  }
+  .q-btn {
+    min-height: 32px;
+    font-size: 11px;
+  }
+
+  /* Screener */
+  .stock-list { max-height: 360px; }
+  .ic-name { max-width: 140px; }
+  .filter-row { grid-template-columns: 1fr 1fr; }
+
+  /* Order Book full & tables */
+  .obk-full-wrap { max-height: 320px; }
+  .flow-cards { gap: 4px; }
+  .flow-card strong { font-size: 10px; }
+  .lk-ratios { grid-template-columns: repeat(2, 1fr); }
+
+  /* Modal & Toast */
+  .modal-overlay { padding: 8px; }
+  .modal-card {
+    padding: 14px;
+    border-radius: 12px;
+    max-height: 92vh;
+  }
+  .modal-header h2 { font-size: 16px; }
+  .modal-footer {
+    flex-direction: column-reverse;
+  }
+  .modal-footer .btn { width: 100%; min-height: 40px; }
+
+  .toast-container {
+    left: 10px;
+    right: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+  .toast { max-width: 100%; font-size: 11.5px; }
+}
+
+/* HP layar sangat kecil (<= 380px) */
+@media (max-width: 380px) {
+  .session-panel,
+  .account-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .chart-canvas-wrap { height: 220px; }
+  .flow-cards { grid-template-columns: 1fr; }
+  .obk-ladder-row { grid-template-columns: 1fr 62px 1fr; font-size: 10px; }
+}
