@@ -51,7 +51,10 @@
         </div>
         <div class="acct-item">
           <span class="acct-label">Total P/L</span>
-          <span class="acct-value mono" id="hud-total-pnl">Rp 0 (0.00%)</span>
+          <span class="acct-value acct-pnl mono" id="hud-total-pnl">
+            <span id="hud-total-pnl-amount">Rp 0</span>
+            <span class="acct-pnl-pct" id="hud-total-pnl-pct">0.00%</span>
+          </span>
         </div>
       </div>
     </header>
@@ -67,54 +70,56 @@
     <!-- Main Grid -->
     <main class="main-grid">
       <!-- Left Column: Index & 75 Stock Screener -->
-      <aside class="panel market-list-panel">
-        <div class="panel-header">
+      <details class="panel market-list-panel mobile-collapsible" id="market-list-panel" open>
+        <summary class="panel-header">
           <h2>IHSG &amp; 900 Saham</h2>
           <span class="muted-small" id="total-mcap-label">Kap: —</span>
-        </div>
+        </summary>
 
-        <button class="instrument-card index-card active" data-ticker="IHSG" id="card-IHSG">
-          <div class="ic-top">
-            <div>
-              <div class="ic-ticker">IHSG <span class="badge-idx">INDEKS</span></div>
-              <div class="ic-name">Indeks Komposit 900 Saham</div>
+        <div class="mobile-collapsible-content">
+          <button class="instrument-card index-card active" data-ticker="IHSG" id="card-IHSG">
+            <div class="ic-top">
+              <div>
+                <div class="ic-ticker">IHSG <span class="badge-idx">INDEKS</span></div>
+                <div class="ic-name">Indeks Komposit 900 Saham</div>
+              </div>
+              <div class="ic-price-wrap">
+                <div class="ic-price mono" id="price-IHSG">5.247,00</div>
+                <div class="ic-change mono flat" id="chg-IHSG">0,00 (0.00%)</div>
+              </div>
             </div>
-            <div class="ic-price-wrap">
-              <div class="ic-price mono" id="price-IHSG">5.247,00</div>
-              <div class="ic-change mono flat" id="chg-IHSG">0,00 (0.00%)</div>
+            <div class="ic-meta">
+              <span id="idx-breadth">ARA: 0 · ARB: 0</span>
+              <span id="idx-tpm" class="mono">0 tx/mnt</span>
+            </div>
+          </button>
+
+          <div class="screener-controls">
+            <input type="search" id="stock-search" class="field-input compact-input" placeholder="Cari ticker / nama saham..." />
+            <div class="tier-pills" id="tier-pills">
+              <button type="button" class="pill-btn active" data-tier="all">Semua</button>
+              <button type="button" class="pill-btn" data-tier="bluechip">Blue</button>
+              <button type="button" class="pill-btn" data-tier="midcap">Mid</button>
+              <button type="button" class="pill-btn" data-tier="smallpenny">Penny/Kecil</button>
+              <button type="button" class="pill-btn" data-tier="owned">Dimiliki</button>
+              <button type="button" class="pill-btn" data-tier="araarb">ARA/ARB</button>
+            </div>
+            <div class="filter-row">
+              <select id="sector-filter" class="field-input compact-input"></select>
+              <select id="stock-sort" class="field-input compact-input">
+                <option value="weight">Sort: Bobot</option>
+                <option value="gainer">Sort: % Naik</option>
+                <option value="loser">Sort: % Turun</option>
+                <option value="volume">Sort: Volume</option>
+                <option value="priceAsc">Sort: Termurah</option>
+              </select>
             </div>
           </div>
-          <div class="ic-meta">
-            <span id="idx-breadth">ARA: 0 · ARB: 0</span>
-            <span id="idx-tpm" class="mono">0 tx/mnt</span>
-          </div>
-        </button>
 
-        <div class="screener-controls">
-          <input type="search" id="stock-search" class="field-input compact-input" placeholder="Cari ticker / nama saham..." />
-          <div class="tier-pills" id="tier-pills">
-            <button type="button" class="pill-btn active" data-tier="all">Semua</button>
-            <button type="button" class="pill-btn" data-tier="bluechip">Blue</button>
-            <button type="button" class="pill-btn" data-tier="midcap">Mid</button>
-            <button type="button" class="pill-btn" data-tier="smallpenny">Penny/Kecil</button>
-            <button type="button" class="pill-btn" data-tier="owned">Dimiliki</button>
-            <button type="button" class="pill-btn" data-tier="araarb">ARA/ARB</button>
-          </div>
-          <div class="filter-row">
-            <select id="sector-filter" class="field-input compact-input"></select>
-            <select id="stock-sort" class="field-input compact-input">
-              <option value="weight">Sort: Bobot</option>
-              <option value="gainer">Sort: % Naik</option>
-              <option value="loser">Sort: % Turun</option>
-              <option value="volume">Sort: Volume</option>
-              <option value="priceAsc">Sort: Termurah</option>
-            </select>
-          </div>
+          <div class="section-divider" id="list-count-label">Menampilkan 60 dari 900 saham</div>
+          <div class="stock-list" id="stock-list"></div>
         </div>
-
-        <div class="section-divider" id="list-count-label">Menampilkan 60 dari 900 saham</div>
-        <div class="stock-list" id="stock-list"></div>
-      </aside>
+      </details>
 
       <!-- Center Column: Halt Banner + Chart + Bottom Tabs -->
       <section class="center-column">
@@ -175,27 +180,29 @@
         </div>
 
         <!-- Running Trade (All Market / IHSG) -->
-        <div class="panel running-trade-panel" id="rt-all-panel">
-          <div class="rt-header">
+        <details class="panel running-trade-panel mobile-collapsible" id="rt-all-panel" open>
+          <summary class="rt-header">
             <span class="rt-title">Running Trade · Semua Saham (IHSG)</span>
             <span class="muted-small mono" id="rt-all-count">0 transaksi</span>
+          </summary>
+          <div class="mobile-collapsible-content">
+            <div class="rt-table-wrap mono">
+              <table class="data-table compact">
+                <thead>
+                  <tr>
+                    <th>Jam</th>
+                    <th>Saham</th>
+                    <th class="num">Harga</th>
+                    <th class="num">%</th>
+                    <th class="num">Lot</th>
+                    <th class="num">Arah</th>
+                  </tr>
+                </thead>
+                <tbody id="rt-all-tbody"></tbody>
+              </table>
+            </div>
           </div>
-          <div class="rt-table-wrap mono">
-            <table class="data-table compact">
-              <thead>
-                <tr>
-                  <th>Jam</th>
-                  <th>Saham</th>
-                  <th class="num">Harga</th>
-                  <th class="num">%</th>
-                  <th class="num">Lot</th>
-                  <th class="num">Arah</th>
-                </tr>
-              </thead>
-              <tbody id="rt-all-tbody"></tbody>
-            </table>
-          </div>
-        </div>
+        </details>
 
         <!-- Tabs: Portofolio / Berita & Bandar / Riwayat / Dividen -->
         <div class="panel bottom-panel">
@@ -465,6 +472,10 @@
             <div class="obk-header">
               <h3>Order Book · <span id="obk-ticker">BNKA</span></h3>
               <span class="obk-signal flat" id="obk-signal">Netral</span>
+            </div>
+            <div class="obk-order-mode segmented" role="group" aria-label="Rentang Order Book">
+              <button type="button" class="seg-btn active" id="obk-order-mode-7">7 Level</button>
+              <button type="button" class="seg-btn" id="obk-order-mode-full">Penuh (ARB–ARA)</button>
             </div>
             <div class="obk-hint">Klik baris harga Bid/Offer untuk isi harga Limit Order</div>
             <div class="obk-meter-wrap">

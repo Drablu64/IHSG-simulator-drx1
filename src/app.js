@@ -50,6 +50,13 @@
 
   const $ = (id) => document.getElementById(id);
 
+  function syncMobileDisclosure() {
+    const isMobile = window.matchMedia('(max-width: 640px)').matches;
+    ['market-list-panel', 'rt-all-panel'].forEach((id) => {
+      $(id).open = !isMobile;
+    });
+  }
+
   const chart = new StockChart($('main-chart'), (hoveredCandle) => {
     renderOhlcBar(hoveredCandle);
   });
@@ -192,8 +199,9 @@
     $('hud-cash').textContent = formatIDR(engine.cash);
     $('hud-networth').textContent = formatIDR(netWorth);
     const pnlEl = $('hud-total-pnl');
-    pnlEl.textContent = `${totalPnL >= 0 ? '+' : ''}${formatIDR(totalPnL)} (${formatSignedPct(totalPnLPct)})`;
-    pnlEl.className = `acct-value mono ${directionClass(totalPnL)}`;
+    $('hud-total-pnl-amount').textContent = `${totalPnL >= 0 ? '+' : ''}${formatIDR(totalPnL)}`;
+    $('hud-total-pnl-pct').textContent = formatSignedPct(totalPnLPct);
+    pnlEl.className = `acct-value acct-pnl mono ${directionClass(totalPnL)}`;
 
     // Macro Economic State di ticker strip
     const macro = engine.getMacroInfo();
@@ -884,21 +892,41 @@
     $('obk-ask-pct').textContent = `Ask ${stats.askRatioPct.toFixed(0)}%`;
     $('obk-spread').textContent = stats.spread !== null ? `Spread: ${formatIDR(stats.spread)}` : 'Spread: —';
 
-    let maxLot = 1;
-    for (const r of merged.bids) if (r.lots > maxLot) maxLot = r.lots;
-    for (const r of merged.asks) if (r.lots > maxLot) maxLot = r.lots;
+    const fullMode = orderBookViewMode === 'full';
+    ['obk-order-mode-7', 'obk-mode-7'].forEach((id) => $(id).classList.toggle('active', !fullMode));
+    ['obk-order-mode-full', 'obk-mode-full'].forEach((id) => $(id).classList.toggle('active', fullMode));
 
-    const levels = Math.max(merged.bids.length, merged.asks.length);
+    let maxLot = 1;
+    let displayRows;
+    if (fullMode) {
+      displayRows = OrderBook.buildFullPriceLadder(book, s, engine.openOrders).map((row) => ({
+        bid: { price: row.price, lots: row.bidLots, myLots: row.myBid },
+        ask: { price: row.price, lots: row.askLots, myLots: row.myAsk },
+        isLast: row.isLast,
+      }));
+    } else {
+      const levels = Math.max(merged.bids.length, merged.asks.length);
+      displayRows = Array.from({ length: levels }, (_, i) => ({
+        bid: merged.bids[i] || { price: s.arb, lots: 0, myLots: 0 },
+        ask: merged.asks[i] || { price: s.ara, lots: 0, myLots: 0 },
+        isLast: false,
+      }));
+    }
+    for (const row of displayRows) {
+      if (row.bid.lots > maxLot) maxLot = row.bid.lots;
+      if (row.ask.lots > maxLot) maxLot = row.ask.lots;
+    }
+
     let html = '';
-    for (let i = 0; i < levels; i++) {
-      const b = merged.bids[i] || { price: s.arb, lots: 0, myLots: 0 };
-      const a = merged.asks[i] || { price: s.ara, lots: 0, myLots: 0 };
+    for (const row of displayRows) {
+      const b = row.bid;
+      const a = row.ask;
       const bPct = Math.min(100, (b.lots / maxLot) * 100).toFixed(1);
       const aPct = Math.min(100, (a.lots / maxLot) * 100).toFixed(1);
       const bYou = b.myLots > 0 ? `<span class="you-badge" title="Antrean Anda: ${b.myLots} lot">YOU</span>` : '';
       const aYou = a.myLots > 0 ? `<span class="you-badge" title="Antrean Anda: ${a.myLots} lot">YOU</span>` : '';
 
-      html += `<div class="obk-row">
+      html += `<div class="obk-row ${row.isLast ? 'is-last' : ''}">
       <div class="obk-cell obk-bid ${b.lots > 0 ? 'clickable' : ''} ${b.myLots > 0 ? 'has-my-order' : ''}" data-pick-price="${b.lots > 0 ? b.price : ''}" data-pick-side="buy">
         <div class="obk-depth" style="width:${bPct}%"></div>
         <span>${b.lots > 0 ? formatNumber(b.lots) : '—'}${bYou}</span>
@@ -912,7 +940,10 @@
     </div>`;
     }
     const rowsEl = $('obk-rows');
+    const previousScrollTop = rowsEl.scrollTop;
+    rowsEl.classList.toggle('full', fullMode);
     rowsEl.innerHTML = html;
+    if (fullMode) rowsEl.scrollTop = previousScrollTop;
     rowsEl.querySelectorAll('.obk-cell.clickable').forEach((cell) => {
       cell.addEventListener('click', () => {
         const p = Number(cell.dataset.pickPrice);
@@ -1542,10 +1573,22 @@
     // Order Book mode toggle (7 Level vs Penuh ARB-ARA)
     $('obk-mode-7').addEventListener('click', () => {
       orderBookViewMode = '7';
+      renderOrderBook();
       renderFullOrderBookTab();
     });
     $('obk-mode-full').addEventListener('click', () => {
       orderBookViewMode = 'full';
+      renderOrderBook();
+      renderFullOrderBookTab();
+    });
+    $('obk-order-mode-7').addEventListener('click', () => {
+      orderBookViewMode = '7';
+      renderOrderBook();
+      renderFullOrderBookTab();
+    });
+    $('obk-order-mode-full').addEventListener('click', () => {
+      orderBookViewMode = 'full';
+      renderOrderBook();
       renderFullOrderBookTab();
     });
 
@@ -1682,6 +1725,13 @@
   // Init
   buildStaticSelects();
   syncLimitPriceToMarket();
+  syncMobileDisclosure();
+  const mobileLayoutQuery = window.matchMedia('(max-width: 640px)');
+  if (mobileLayoutQuery.addEventListener) {
+    mobileLayoutQuery.addEventListener('change', syncMobileDisclosure);
+  } else {
+    mobileLayoutQuery.addListener(syncMobileDisclosure);
+  }
   bindEvents();
   renderAll();
 
