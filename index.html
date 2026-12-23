@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IHSG-900 — Simulasi Pasar Modal Indonesia</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header / Ticker Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge">IDX</div>
+        <div>
+          <h1 class="brand-title">IHSG-900 Simulator</h1>
+          <p class="brand-sub">900 Saham · High-Speed Market · Berita, Bandar, Foreign &amp; ARA/ARB</p>
+        </div>
+      </div>
+
+      <div class="session-panel">
+        <div class="stat-chip">
+          <span class="chip-label">Tanggal Bursa</span>
+          <span class="chip-value" id="hud-date">Jum, 1 Jan 2027</span>
+        </div>
+        <div class="stat-chip">
+          <span class="chip-label">Sesi / Jam</span>
+          <span class="chip-value mono" id="hud-clock">S1 · 09:00:00.0</span>
+        </div>
+        <div class="stat-chip">
+          <span class="chip-label">Sisa Sesi</span>
+          <span class="chip-value mono" id="hud-timer">03:00</span>
+        </div>
+        <div class="session-controls">
+          <span class="status-pill ready" id="hud-status">Siap</span>
+          <button class="btn btn-primary" id="btn-session-toggle">Mulai Sesi I</button>
+          <button class="btn btn-ghost" id="btn-skip-day" title="Fast-forward seluruh sisa hari bursa hingga penutupan 16:00 WIB">Skip Hari ⏭</button>
+          <button class="btn btn-ghost" id="btn-save-manager" title="Kelola Save File pemain (Slot & Export/Import .json)">Save</button>
+          <button class="btn btn-ghost" id="btn-reset" title="Reset simulasi ke modal awal Rp 1 miliar">Reset</button>
+        </div>
+      </div>
+
+      <div class="account-summary">
+        <div class="acct-item">
+          <span class="acct-label">Kas Tersedia</span>
+          <span class="acct-value mono" id="hud-cash">Rp 1.000.000.000</span>
+        </div>
+        <div class="acct-item">
+          <span class="acct-label">Total Aset</span>
+          <span class="acct-value mono" id="hud-networth">Rp 1.000.000.000</span>
+        </div>
+        <div class="acct-item">
+          <span class="acct-label">Total P/L</span>
+          <span class="acct-value mono" id="hud-total-pnl">Rp 0 (0.00%)</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Live News Ticker Strip -->
+    <div class="ticker-strip" id="ticker-strip">
+      <span class="ts-macro" id="ts-macro">Makro: Normal</span>
+      <span class="ts-badge" id="ts-badge">PASAR</span>
+      <span class="ts-text" id="ts-text">Memuat berita &amp; sentimen pasar modal...</span>
+      <span class="ts-foreign mono" id="ts-foreign">Foreign Flow: Rp 0</span>
+    </div>
+
+    <!-- Main Grid -->
+    <main class="main-grid">
+      <!-- Left Column: Index & 75 Stock Screener -->
+      <aside class="panel market-list-panel">
+        <div class="panel-header">
+          <h2>IHSG &amp; 900 Saham</h2>
+          <span class="muted-small" id="total-mcap-label">Kap: —</span>
+        </div>
+
+        <button class="instrument-card index-card active" data-ticker="IHSG" id="card-IHSG">
+          <div class="ic-top">
+            <div>
+              <div class="ic-ticker">IHSG <span class="badge-idx">INDEKS</span></div>
+              <div class="ic-name">Indeks Komposit 900 Saham</div>
+            </div>
+            <div class="ic-price-wrap">
+              <div class="ic-price mono" id="price-IHSG">5.247,00</div>
+              <div class="ic-change mono flat" id="chg-IHSG">0,00 (0.00%)</div>
+            </div>
+          </div>
+          <div class="ic-meta">
+            <span id="idx-breadth">ARA: 0 · ARB: 0</span>
+            <span id="idx-tpm" class="mono">0 tx/mnt</span>
+          </div>
+        </button>
+
+        <div class="screener-controls">
+          <input type="search" id="stock-search" class="field-input compact-input" placeholder="Cari ticker / nama saham..." />
+          <div class="tier-pills" id="tier-pills">
+            <button type="button" class="pill-btn active" data-tier="all">Semua</button>
+            <button type="button" class="pill-btn" data-tier="bluechip">Blue</button>
+            <button type="button" class="pill-btn" data-tier="midcap">Mid</button>
+            <button type="button" class="pill-btn" data-tier="smallpenny">Penny/Kecil</button>
+            <button type="button" class="pill-btn" data-tier="owned">Dimiliki</button>
+            <button type="button" class="pill-btn" data-tier="araarb">ARA/ARB</button>
+          </div>
+          <div class="filter-row">
+            <select id="sector-filter" class="field-input compact-input"></select>
+            <select id="stock-sort" class="field-input compact-input">
+              <option value="weight">Sort: Bobot</option>
+              <option value="gainer">Sort: % Naik</option>
+              <option value="loser">Sort: % Turun</option>
+              <option value="volume">Sort: Volume</option>
+              <option value="priceAsc">Sort: Termurah</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="section-divider" id="list-count-label">Menampilkan 60 dari 900 saham</div>
+        <div class="stock-list" id="stock-list"></div>
+      </aside>
+
+      <!-- Center Column: Halt Banner + Chart + Bottom Tabs -->
+      <section class="center-column">
+        <!-- Trading Halt Intervention Banner -->
+        <div class="halt-banner hidden" id="halt-banner">
+          <div class="hb-left">
+            <span class="hb-badge" id="halt-badge">TRADING HALT</span>
+            <div>
+              <div class="hb-title" id="halt-title">Intervensi Pasar Modal Aktif</div>
+              <div class="hb-desc" id="halt-reason">—</div>
+            </div>
+          </div>
+          <div class="hb-timer mono" id="halt-countdown">25s</div>
+        </div>
+
+        <div class="panel chart-panel">
+          <div class="chart-toolbar">
+            <div class="chart-title-block">
+              <div class="ct-row">
+                <h2 id="chart-ticker">IHSG</h2>
+                <span class="ct-sector" id="chart-sector">Indeks Komposit</span>
+                <span class="badge-limit hidden" id="chart-limit-badge">ARA</span>
+              </div>
+              <div class="ct-price-row">
+                <span class="ct-price mono" id="chart-price">5.247,00</span>
+                <span class="ct-change mono flat" id="chart-change">0,00 (0.00%)</span>
+                <span class="ct-weight" id="chart-weight">Kap. Total</span>
+              </div>
+            </div>
+
+            <div class="chart-controls">
+              <div class="segmented" role="group" aria-label="Rentang waktu grafik">
+                <button class="seg-btn active" data-tf="intraday" id="tf-intraday">Intraday</button>
+                <button class="seg-btn" data-tf="1w" id="tf-1w">1 Minggu</button>
+                <button class="seg-btn" data-tf="1m" id="tf-1m">1 Bulan</button>
+                <button class="seg-btn" data-tf="1y" id="tf-1y">1 Tahun</button>
+              </div>
+              <div class="segmented" role="group" aria-label="Jenis grafik">
+                <button class="seg-btn" data-mode="line" id="mode-line">Line Chart</button>
+                <button class="seg-btn active" data-mode="candle" id="mode-candle">Candlestick</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="ohlc-bar mono" id="ohlc-bar">
+            <span>O: <strong id="ohlc-o">—</strong></span>
+            <span>H: <strong id="ohlc-h">—</strong></span>
+            <span>L: <strong id="ohlc-l">—</strong></span>
+            <span>C: <strong id="ohlc-c">—</strong></span>
+            <span>Vol: <strong id="ohlc-v">—</strong> lot</span>
+            <span id="ohlc-limits"></span>
+            <span class="ohlc-label" id="ohlc-label">—</span>
+          </div>
+
+          <div class="chart-canvas-wrap">
+            <canvas id="main-chart"></canvas>
+          </div>
+        </div>
+
+        <!-- Running Trade (All Market / IHSG) -->
+        <div class="panel running-trade-panel" id="rt-all-panel">
+          <div class="rt-header">
+            <span class="rt-title">Running Trade · Semua Saham (IHSG)</span>
+            <span class="muted-small mono" id="rt-all-count">0 transaksi</span>
+          </div>
+          <div class="rt-table-wrap mono">
+            <table class="data-table compact">
+              <thead>
+                <tr>
+                  <th>Jam</th>
+                  <th>Saham</th>
+                  <th class="num">Harga</th>
+                  <th class="num">%</th>
+                  <th class="num">Lot</th>
+                  <th class="num">Arah</th>
+                </tr>
+              </thead>
+              <tbody id="rt-all-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tabs: Portofolio / Berita & Bandar / Riwayat / Dividen -->
+        <div class="panel bottom-panel">
+          <div class="tab-bar">
+            <button class="tab-btn active" data-tab="portfolio">Portofolio</button>
+            <button class="tab-btn" data-tab="orders">Order Aktif <span class="tab-badge" id="open-orders-count">0</span></button>
+            <button class="tab-btn" data-tab="news">Berita &amp; Bandar <span class="tab-badge" id="active-events-count">0</span></button>
+            <button class="tab-btn" data-tab="history">Riwayat Transaksi</button>
+            <button class="tab-btn" data-tab="dividends">Dividen</button>
+          </div>
+
+          <div class="tab-content active" id="tab-portfolio">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Saham</th>
+                    <th class="num">Lot</th>
+                    <th class="num">Harga Avg</th>
+                    <th class="num">Harga Pasar</th>
+                    <th class="num">Nilai Pasar</th>
+                    <th class="num">Unrealized P/L</th>
+                    <th class="num">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="portfolio-tbody"></tbody>
+              </table>
+            </div>
+            <div class="portfolio-foot">
+              <span>Nilai Saham: <strong class="mono" id="pf-holdings">Rp 0</strong></span>
+              <span>Realized P/L: <strong class="mono" id="pf-realized">Rp 0</strong></span>
+              <span>Total Dividen: <strong class="mono pos" id="pf-dividends">Rp 0</strong></span>
+              <span>Total Fee: <strong class="mono" id="pf-fees">Rp 0</strong></span>
+            </div>
+          </div>
+
+          <div class="tab-content" id="tab-orders">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Waktu</th>
+                    <th>Aksi</th>
+                    <th>Saham</th>
+                    <th class="num">Lot</th>
+                    <th class="num">Harga Antre</th>
+                    <th class="num">Harga Pasar</th>
+                    <th class="num">Dana/Lot Dikunci</th>
+                    <th class="num">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="orders-tbody"></tbody>
+              </table>
+            </div>
+            <div class="portfolio-foot">
+              <span>Kas Dikunci (Antre Beli): <strong class="mono" id="ord-reserved-cash">Rp 0</strong></span>
+              <span class="muted-small">Order belum match otomatis batal saat penutupan 16:00 WIB.</span>
+            </div>
+          </div>
+
+          <div class="tab-content" id="tab-news">
+            <div class="macro-card" id="macro-card">
+              <div class="mc-left">
+                <span class="mc-label">Kondisi Makro Ekonomi</span>
+                <strong class="mc-title" id="macro-title">Normal / Netral</strong>
+                <span class="mc-desc" id="macro-desc">—</span>
+              </div>
+              <div class="mc-right mono">
+                <span id="macro-ratio">Rasio Berita: 51:49</span>
+                <span id="macro-foreign">Bias Asing: Netral</span>
+              </div>
+            </div>
+            <div class="news-toolbar">
+              <div class="segmented" id="news-view-toggle" role="group" aria-label="Mode tampilan berita">
+                <button type="button" class="seg-btn active" data-nview="active">Aktif Saja</button>
+                <button type="button" class="seg-btn" data-nview="today">Hari Ini</button>
+                <button type="button" class="seg-btn" data-nview="archive">Arsip (3 Hr)</button>
+              </div>
+              <span class="muted-small mono" id="news-foreign-summary">Net Foreign IHSG: Rp 0</span>
+            </div>
+            <div class="news-subtoolbar">
+              <div class="tier-pills" id="event-filter-pills">
+                <button type="button" class="pill-btn active" data-evt="ALL">Semua</button>
+                <button type="button" class="pill-btn" data-evt="BERITA">Berita</button>
+                <button type="button" class="pill-btn" data-evt="RUMOR">Rumor</button>
+                <button type="button" class="pill-btn" data-evt="SPEKULASI">Spekulasi</button>
+                <button type="button" class="pill-btn" data-evt="BANDAR">Bandar</button>
+                <button type="button" class="pill-btn" data-evt="FOREIGN">Foreign</button>
+              </div>
+              <span class="muted-small" id="news-count-label">0 berita</span>
+            </div>
+            <div class="news-feed" id="news-feed"></div>
+          </div>
+
+          <div class="tab-content" id="tab-history">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Tanggal/Jam</th>
+                    <th>Aksi</th>
+                    <th>Saham</th>
+                    <th class="num">Lot</th>
+                    <th class="num">Harga</th>
+                    <th class="num">Impact</th>
+                    <th class="num">Fee</th>
+                    <th class="num">Total</th>
+                    <th class="num">Realized P/L</th>
+                  </tr>
+                </thead>
+                <tbody id="history-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="tab-content" id="tab-dividends">
+            <div class="dividend-schedule" id="dividend-schedule"></div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Tanggal</th>
+                    <th>Saham</th>
+                    <th class="num">Lot Dimiliki</th>
+                    <th class="num">Dividen / Lembar</th>
+                    <th class="num">Dividen / Lot</th>
+                    <th class="num">Total Diterima</th>
+                  </tr>
+                </thead>
+                <tbody id="dividend-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: 3-Tab Panel (Info Umum / Order / Order Book) -->
+      <aside class="panel order-panel">
+        <div class="right-tab-bar" role="tablist">
+          <button type="button" class="rtab-btn active" data-rtab="order">Order</button>
+          <button type="button" class="rtab-btn" data-rtab="info">Info Umum</button>
+          <button type="button" class="rtab-btn" data-rtab="book">Order Book</button>
+        </div>
+
+        <!-- TAB 1: INFO UMUM & LAPORAN KEUANGAN TAHUNAN -->
+        <div class="rtab-content" id="rtab-info">
+          <div class="order-target-info">
+            <div class="oti-row">
+              <span class="oti-ticker" id="info-ticker">BNKA</span>
+              <span class="oti-price mono" id="info-price">Rp 5.200</span>
+            </div>
+            <div class="oti-sub" id="info-name">PT Bank Nusantara Tbk · Perbankan</div>
+            <div class="oti-badges">
+              <span class="mini-badge" id="info-tier">Tier: Blue Chip</span>
+              <span class="mini-badge" id="info-weight">Bobot: —</span>
+              <span class="mini-badge" id="info-dividend">Div: —</span>
+            </div>
+            <div class="oti-limits mono" id="info-limits">ARB: — · ARA: —</div>
+          </div>
+
+          <div class="lapkeu-card" id="lapkeu-card">
+            <div class="lk-head">
+              <h3>Laporan Keuangan Tahunan</h3>
+              <span class="lk-status" id="lk-status">AUDITED</span>
+            </div>
+            <div class="lk-meta mono" id="lk-meta">Tahun Buku 1999 · Rilis: —</div>
+            <div class="lk-grid mono" id="lk-grid"></div>
+            <div class="lk-ratios mono" id="lk-ratios"></div>
+            <div class="lk-note" id="lk-note">—</div>
+          </div>
+
+          <div class="weight-box">
+            <h3>Top 5 Bobot Indeks IHSG</h3>
+            <div id="weight-bars" class="weight-bars"></div>
+          </div>
+        </div>
+
+        <!-- TAB 2: PEMBUATAN ORDER + COMPACT ORDER BOOK -->
+        <div class="rtab-content active" id="rtab-order">
+          <div class="order-target-info" id="order-target-info">
+            <div class="oti-row">
+              <span class="oti-ticker" id="order-ticker">BNKA</span>
+              <span class="oti-price mono" id="order-price">Rp 5.200</span>
+            </div>
+            <div class="oti-sub" id="order-name">PT Bank Nusantara Tbk · Perbankan</div>
+            <div class="oti-badges">
+              <span class="mini-badge" id="order-tier">Tier: Blue Chip</span>
+              <span class="mini-badge" id="order-weight">Bobot: —</span>
+              <span class="mini-badge" id="order-dividend">Div: —</span>
+              <span class="mini-badge" id="order-foreign">Foreign: Rp 0</span>
+            </div>
+            <div class="oti-limits mono" id="order-limits">ARB: — · ARA: —</div>
+          </div>
+
+          <div class="order-side-tabs">
+            <button class="side-tab active buy" id="side-buy" data-side="buy">BELI</button>
+            <button class="side-tab sell" id="side-sell" data-side="sell">JUAL</button>
+          </div>
+
+          <div class="order-form">
+            <label class="field-label" for="order-stock-select">Pilih Saham (900 Emiten)</label>
+            <select id="order-stock-select" class="field-input"></select>
+
+            <div class="order-type-row" role="group" aria-label="Jenis order">
+              <button type="button" class="otype-btn active" id="otype-limit" data-otype="limit">Limit (Antre)</button>
+              <button type="button" class="otype-btn" id="otype-market" data-otype="market">Market (Langsung)</button>
+            </div>
+
+            <div id="limit-price-wrap">
+              <div class="price-label-row">
+                <label class="field-label" for="order-price-input">Harga Order (Rp)</label>
+                <button type="button" class="link-btn" id="btn-sync-price">Ikuti Pasar</button>
+              </div>
+              <div class="lot-input-row">
+                <button class="btn-step" id="price-minus" type="button">-</button>
+                <input type="number" id="order-price-input" class="field-input mono" min="50" step="5" value="5200" />
+                <button class="btn-step" id="price-plus" type="button">+</button>
+              </div>
+            </div>
+
+            <label class="field-label" for="order-lots">Jumlah Lot</label>
+            <div class="lot-input-row">
+              <button class="btn-step" id="lot-minus" type="button">-</button>
+              <input type="number" id="order-lots" class="field-input mono" min="1" step="1" value="10" />
+              <button class="btn-step" id="lot-plus" type="button">+</button>
+            </div>
+
+            <div class="quick-lots">
+              <button type="button" class="q-btn" data-pct="25">25%</button>
+              <button type="button" class="q-btn" data-pct="50">50%</button>
+              <button type="button" class="q-btn" data-pct="75">75%</button>
+              <button type="button" class="q-btn" data-pct="100">Maks</button>
+            </div>
+
+            <div class="order-breakdown">
+              <div class="ob-row">
+                <span>Lembar Saham</span>
+                <span class="mono" id="ob-shares">1.000 lbr</span>
+              </div>
+              <div class="ob-row">
+                <span>Subtotal Nilai</span>
+                <span class="mono" id="ob-subtotal">Rp 0</span>
+              </div>
+              <div class="ob-row">
+                <span id="ob-fee-label">Fee Beli (0.15%)</span>
+                <span class="mono" id="ob-fee">Rp 0</span>
+              </div>
+              <div class="ob-row">
+                <span>Est. Order Impact</span>
+                <span class="mono" id="ob-impact">0.00%</span>
+              </div>
+              <div class="ob-row total">
+                <span id="ob-total-label">Total Bayar</span>
+                <span class="mono" id="ob-total">Rp 0</span>
+              </div>
+              <div class="ob-row hint">
+                <span id="ob-avail-label">Kas Tersedia</span>
+                <span class="mono" id="ob-avail">Rp 1.000.000.000</span>
+              </div>
+            </div>
+
+            <button class="btn btn-buy btn-full" id="btn-submit-order">BELI BNKA</button>
+            <div class="order-feedback" id="order-feedback"></div>
+          </div>
+
+          <div class="orderbook-box">
+            <div class="obk-header">
+              <h3>Order Book · <span id="obk-ticker">BNKA</span></h3>
+              <span class="obk-signal flat" id="obk-signal">Netral</span>
+            </div>
+            <div class="obk-hint">Klik baris harga Bid/Offer untuk isi harga Limit Order</div>
+            <div class="obk-meter-wrap">
+              <div class="obk-meter">
+                <div class="obk-meter-bid" id="obk-bar-bid" style="width:50%"></div>
+                <div class="obk-meter-ask" id="obk-bar-ask" style="width:50%"></div>
+              </div>
+              <div class="obk-meter-labels mono">
+                <span class="pos" id="obk-bid-pct">Bid 50%</span>
+                <span id="obk-spread">Spread: —</span>
+                <span class="neg" id="obk-ask-pct">Ask 50%</span>
+              </div>
+            </div>
+            <div class="obk-grid mono">
+              <div class="obk-col-head bid-head"><span>Lot</span><span>Bid</span></div>
+              <div class="obk-col-head ask-head"><span>Offer</span><span>Lot</span></div>
+            </div>
+            <div class="obk-rows mono" id="obk-rows"></div>
+            <div class="obk-totals mono">
+              <span class="pos" id="obk-total-bid">Total Bid: 0</span>
+              <span class="neg" id="obk-total-ask">Total Offer: 0</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: FULL ORDER BOOK + TRADE FLOW + FOREIGN/DOMESTIC FLOW -->
+        <div class="rtab-content" id="rtab-book">
+          <div class="flow-cards mono">
+            <div class="flow-card">
+              <span class="fc-label">Trade Flow</span>
+              <strong id="flow-trade-val">Rp 0</strong>
+            </div>
+            <div class="flow-card">
+              <span class="fc-label">Net Foreign</span>
+              <strong id="flow-foreign-val">Rp 0</strong>
+            </div>
+            <div class="flow-card">
+              <span class="fc-label">Net Domestic</span>
+              <strong id="flow-domestic-val">Rp 0</strong>
+            </div>
+          </div>
+
+          <div class="obk-mode-bar">
+            <span class="muted-small"><strong><span id="obk-full-ticker">BNKA</span></strong> · Rentang Harga</span>
+            <div class="segmented">
+              <button type="button" class="seg-btn active" id="obk-mode-7">7 Level</button>
+              <button type="button" class="seg-btn" id="obk-mode-full">Penuh (ARB–ARA)</button>
+            </div>
+          </div>
+
+          <div class="obk-full-wrap mono" id="obk-full-wrap"></div>
+
+          <div class="rt-stock-box">
+            <div class="rt-header">
+              <span class="rt-title">Running Trade · <span id="rt-stock-ticker">BNKA</span></span>
+            </div>
+            <div class="rt-stock-wrap mono">
+              <table class="data-table compact">
+                <thead>
+                  <tr><th>Jam</th><th class="num">Harga</th><th class="num">Lot</th><th class="num">Arah</th></tr>
+                </thead>
+                <tbody id="rt-stock-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <!-- End of Day Summary Modal -->
+  <div class="modal-overlay hidden" id="day-end-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <span class="modal-eyebrow" id="modal-eyebrow">Penutupan Bursa · 16:00 WIB</span>
+          <h2 id="modal-title">Ringkasan Senin, 3 Januari 2000</h2>
+        </div>
+        <span class="status-pill closed">Ditutup</span>
+      </div>
+
+      <div class="modal-kpis" id="modal-kpis"></div>
+
+      <div class="modal-section hidden" id="modal-dividend-section">
+        <h3>Dividen Diterima Hari Ini</h3>
+        <div id="modal-dividend-list"></div>
+      </div>
+
+      <div class="modal-movers-grid">
+        <div class="modal-section">
+          <h3>Top 5 Gainers</h3>
+          <table class="data-table compact">
+            <thead>
+              <tr><th>Saham</th><th class="num">Close</th><th class="num">%</th></tr>
+            </thead>
+            <tbody id="modal-gainers-tbody"></tbody>
+          </table>
+        </div>
+        <div class="modal-section">
+          <h3>Top 5 Losers</h3>
+          <table class="data-table compact">
+            <thead>
+              <tr><th>Saham</th><th class="num">Close</th><th class="num">%</th></tr>
+            </thead>
+            <tbody id="modal-losers-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn btn-ghost" id="btn-close-modal">Tinjau Grafik Dulu</button>
+        <button class="btn btn-primary" id="btn-next-day">Lanjut ke Hari Bursa Berikutnya →</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Save Manager Modal -->
+  <div class="modal-overlay hidden" id="save-manager-modal" role="dialog" aria-modal="true" aria-labelledby="save-modal-title">
+    <div class="modal-card save-modal-card">
+      <div class="modal-header">
+        <div>
+          <span class="modal-eyebrow">Penyimpanan Terpisah · folder saves/</span>
+          <h2 id="save-modal-title">Save Manager Pemain</h2>
+        </div>
+        <button class="btn btn-ghost" id="btn-close-save-modal">Tutup</button>
+      </div>
+
+      <div class="save-auto-box" id="save-auto-box">
+        <div>
+          <div class="save-slot-title">Auto Save Browser</div>
+          <div class="muted-small" id="save-auto-info">Belum ada data tersimpan.</div>
+        </div>
+        <button class="btn btn-primary" id="btn-save-now">Simpan Sekarang</button>
+      </div>
+
+      <div class="modal-section">
+        <h3>Slot Penyimpanan Cepat</h3>
+        <div class="save-slots-list" id="save-slots-list"></div>
+      </div>
+
+      <div class="modal-section save-file-section">
+        <h3>File Save Eksternal (.json)</h3>
+        <p class="muted-small" style="margin:0 0 8px;">Simpan hasil export ke folder <code>saves/</code> di dalam proyek agar terpisah dari source code dan mudah dibackup.</p>
+        <div class="save-file-actions">
+          <button class="btn btn-primary" id="btn-export-save">Export ke File (.json)</button>
+          <label class="btn btn-ghost file-btn" for="import-save-file">Import File (.json)</label>
+          <input type="file" id="import-save-file" accept=".json,application/json" class="hidden" />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="src/config.js"></script>
+  <script src="src/stocks.js"></script>
+  <script src="src/news_bank.js"></script>
+  <script src="src/events.js"></script>
+  <script src="src/orderbook.js"></script>
+  <script src="src/financials.js"></script>
+  <script src="src/storage.js"></script>
+  <script src="src/engine.js"></script>
+  <script src="src/chart.js"></script>
+  <script src="src/app.js"></script>
+</body>
+</html>
