@@ -122,6 +122,8 @@ body {
 .acct-item { display: flex; flex-direction: column; text-align: right; }
 .acct-label { font-size: 10px; color: var(--text-muted); }
 .acct-value { font-size: 13px; font-weight: 700; margin-top: 1px; }
+.acct-pnl { display: flex; flex-direction: column; align-items: inherit; gap: 1px; }
+.acct-pnl-pct { font-size: 10.5px; }
 
 /* News Ticker Strip */
 .ticker-strip {
@@ -568,6 +570,7 @@ body {
 .obk-cell.clickable { cursor: pointer; }
 .obk-cell.clickable:hover { outline: 1px solid var(--accent); }
 .obk-cell.has-my-order { outline: 1px solid var(--amber); background: rgba(245, 158, 11, 0.14); }
+.obk-row.is-last .obk-cell { background-color: rgba(56, 189, 248, 0.16); outline: 1px solid rgba(56, 189, 248, 0.4); }
 .you-badge {
   display: inline-block;
   font-size: 8px;
@@ -604,6 +607,8 @@ body {
   margin-bottom: 6px;
 }
 .obk-header h3 { margin: 0; font-size: 11.5px; color: var(--text); font-weight: 700; }
+.obk-order-mode { display: flex; margin-bottom: 6px; }
+.obk-order-mode .seg-btn { flex: 1; }
 .obk-signal {
   font-size: 9.5px;
   font-weight: 700;
@@ -617,6 +622,22 @@ body {
 }
 .obk-signal.pos { background: var(--green-bg); color: var(--green); }
 .obk-signal.neg { background: var(--red-bg); color: var(--red); }
+
+.mobile-collapsible > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.mobile-collapsible > summary::-webkit-details-marker { display: none; }
+.mobile-collapsible > summary::after {
+  content: '⌄';
+  display: none;
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: 16px;
+  line-height: 1;
+}
+.mobile-collapsible-content { min-width: 0; }
+.market-list-panel > .mobile-collapsible-content { display: flex; flex-direction: column; gap: 7px; }
 
 .obk-meter-wrap { margin-bottom: 7px; }
 .obk-meter {
@@ -656,6 +677,15 @@ body {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+.obk-rows.full {
+  max-height: 320px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #0b1220;
 }
 .obk-row {
   display: grid;
@@ -839,11 +869,12 @@ body {
   .account-summary {
     width: 100%;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;
     padding-top: 6px;
     border-top: 1px solid var(--border);
   }
+  .account-summary .acct-item:last-child { grid-column: 1 / -1; }
   .acct-item {
     text-align: left;
     min-width: 0;
@@ -851,8 +882,10 @@ body {
   .acct-label { font-size: 9.5px; }
   .acct-value {
     font-size: 11px;
-    word-break: break-word;
+    overflow-wrap: anywhere;
   }
+  .acct-pnl { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .acct-pnl-pct { font-size: 12px; }
 
   /* Ticker Strip */
   .ticker-strip {
@@ -872,10 +905,19 @@ body {
     font-size: 10.5px;
   }
 
-  /* Urutan mobile: Grafik di atas, Order di tengah, Screener di bawah */
-  .center-column { order: 1; }
+  /* Urutan mobile: grafik, order, portofolio, lalu panel sekunder. */
+  .main-grid { display: flex; flex-direction: column; align-items: stretch; }
+  .center-column { display: contents; }
+  .halt-banner { order: 0; }
+  .chart-panel { order: 1; }
   .order-panel { order: 2; }
-  .market-list-panel { order: 3; }
+  .bottom-panel { order: 3; }
+  .running-trade-panel { order: 4; }
+  .market-list-panel { order: 5; }
+  .mobile-collapsible { display: flex; flex-direction: column; gap: 7px; }
+  .mobile-collapsible > summary::after { display: inline-block; }
+  .mobile-collapsible:not([open]) > .mobile-collapsible-content { display: none; }
+  .mobile-collapsible[open] > summary::after { content: '⌃'; }
 
   /* Grafik */
   .chart-canvas-wrap {
@@ -947,6 +989,8 @@ body {
 
   /* Order Book full & tables */
   .obk-full-wrap { max-height: 320px; }
+  .obk-rows.full { max-height: 280px; }
+  .obk-order-mode .seg-btn { min-height: 36px; }
   .flow-cards { gap: 4px; }
   .flow-card strong { font-size: 10px; }
   .lk-ratios { grid-template-columns: repeat(2, 1fr); }
@@ -974,10 +1018,10 @@ body {
 
 /* HP layar sangat kecil (<= 380px) */
 @media (max-width: 380px) {
-  .session-panel,
-  .account-summary {
+  .session-panel {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .account-summary { grid-template-columns: 1fr 1fr; }
   .chart-canvas-wrap { height: 220px; }
   .flow-cards { grid-template-columns: 1fr; }
   .obk-ladder-row { grid-template-columns: 1fr 62px 1fr; font-size: 10px; }

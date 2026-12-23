@@ -500,16 +500,14 @@ function buildFullPriceLadder(book, stock, openOrders = []) {
   for (const b of book.bids) if (b.lots > 0) bidMap.set(b.price, b.lots);
   for (const a of book.asks) if (a.lots > 0) askMap.set(a.price, a.lots);
 
-  // Kumpulkan semua harga valid dari ARB -> ARA (maks 160 tick agar tetap ringan)
+  // Kumpulkan semua harga valid dari ARB -> ARA
   const prices = [];
   let p = Math.max(CONFIG.MIN_STOCK_PRICE, stock.arb);
-  let guard = 0;
-  while (p <= stock.ara && guard < 160) {
+  while (p <= stock.ara) {
     prices.push(p);
     if (p >= stock.ara) break;
     p += getTickSize(p);
     if (p > stock.ara) p = stock.ara;
-    guard += 1;
   }
 
   const rows = [];
