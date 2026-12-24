@@ -1091,16 +1091,17 @@
       }
       const marketVolRegime = this._volRegime;
 
-      // Gerak pasar bersama diperbesar per state agar IHSG lebih responsif tanpa menaikkan shock idiosinkratik.
-      const marketPulse = gaussianRandom() * (0.00308 * macro.indexVolMult * combinedVolMult * volScale);
+      // Larger random excursions inside each candle are countered by reversion toward its open.
+      const intrabarVolMult = CONFIG.INTRABAR_VOLATILITY_MULTIPLIER;
+      const marketPulse = gaussianRandom() * (
+        0.00308 * macro.indexVolMult * combinedVolMult * volScale * intrabarVolMult
+      );
 
       let totalTickVol = 0;
       let totalForeignDelta = 0;
       const indexDayReturnPct = this.index.prevClose > 0
         ? (this.index.value - this.index.prevClose) / this.index.prevClose
         : 0;
-      const wickScale = CONFIG.INTRABAR_WICK_MULTIPLIER
-        * Math.sqrt(dtFraction / CONFIG.TICKS_PER_DAY);
       const clockStr = tickToDetailedClock(
         this.marketPhase === 'regular' ? this.fractionalTick : this.phaseFractionalTick,
         this.sessionNumber,
@@ -1119,9 +1120,9 @@
         const mod = getEventModifiersForStock(this.activeEvents, s);
         const pressureBook = this.orderBooks[ticker];
         const bookPressure = pressureBook ? (pressureBook.lastPulse || 0) : 0;
-        const shock = gaussianRandom() * (s.volatility * 1.288 * mod.volMult * combinedVolMult * volScale);
-        const wickShock = gaussianRandom() * s.volatility * 1.288
-          * mod.volMult * combinedVolMult * wickScale;
+        const shock = gaussianRandom() * (
+          s.volatility * 1.288 * mod.volMult * combinedVolMult * volScale * intrabarVolMult
+        );
         const dayReturnPct = s.prevClose > 0 ? (s.price - s.prevClose) / s.prevClose : 0;
         const relativeReturn = dayReturnPct - indexDayReturnPct;
         const meanReversion = -relativeReturn * 0.008;
@@ -1131,7 +1132,7 @@
         // sehingga membentuk wick/shadow alami tanpa membuat pergerakan antar-menit jadi liar.
         const curCandle = s.intradayCandles[s.intradayCandles.length - 1];
         const intraCounter = curCandle && s.price > 0
-          ? ((curCandle.open - s.price) / s.price) * 0.03
+          ? ((curCandle.open - s.price) / s.price) * CONFIG.INTRABAR_REVERSION_RATE
           : 0;
         // Kompensasi ringan volatility drag agar state NORMAL benar-benar seimbang / naik tipis
         const baseDrift = (s.drift * 0.032) + 0.0000035;
@@ -1149,15 +1150,6 @@
         ) * dtFraction;
 
         const rawReturn = (s.pendingMarketReturn || 0) + driftTotal + marketPulse + shock;
-        const candle = s.intradayCandles[s.intradayCandles.length - 1];
-        if (candle) {
-          const wickPrice = Math.max(s.arb, Math.min(s.ara, roundToTick(s.price * (1 + wickShock))));
-          candle.high = Math.max(candle.high, wickPrice);
-          candle.low = Math.min(candle.low, wickPrice);
-          s.high = Math.max(s.high, wickPrice);
-          s.low = Math.min(s.low, wickPrice);
-        }
-
         // Generated market activity is executed against the same book used by player orders.
         const freeFloatLots = Math.max(1, s.freeFloatLots || 1);
         const dailyTurnoverPct = s.dailyTurnoverPct || (s.tier === 'penny' ? 0.05 : 0.02);
@@ -1232,14 +1224,6 @@
 
       this.index.foreignNet += totalForeignDelta;
       this._refreshIndexState(totalTickVol);
-      const indexWickPrice = this.index.value * (1 + marketPulse);
-      const indexCandle = this.index.intradayCandles[this.index.intradayCandles.length - 1];
-      if (indexCandle) {
-        indexCandle.high = Math.max(indexCandle.high, indexWickPrice);
-        indexCandle.low = Math.min(indexCandle.low, indexWickPrice);
-      }
-      this.index.high = Math.max(this.index.high, indexWickPrice);
-      this.index.low = Math.min(this.index.low, indexWickPrice);
       // Pastikan harga utama (displayIndexValue) selalu sinkron 100% dengan indeks aktual
       this.displayIndexValue = this.index.value;
     }
