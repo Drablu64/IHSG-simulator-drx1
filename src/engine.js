@@ -1099,6 +1099,8 @@
       const indexDayReturnPct = this.index.prevClose > 0
         ? (this.index.value - this.index.prevClose) / this.index.prevClose
         : 0;
+      const wickScale = CONFIG.INTRABAR_WICK_MULTIPLIER
+        * Math.sqrt(dtFraction / CONFIG.TICKS_PER_DAY);
       const clockStr = tickToDetailedClock(
         this.marketPhase === 'regular' ? this.fractionalTick : this.phaseFractionalTick,
         this.sessionNumber,
@@ -1118,6 +1120,8 @@
         const pressureBook = this.orderBooks[ticker];
         const bookPressure = pressureBook ? (pressureBook.lastPulse || 0) : 0;
         const shock = gaussianRandom() * (s.volatility * 1.288 * mod.volMult * combinedVolMult * volScale);
+        const wickShock = gaussianRandom() * s.volatility * 1.288
+          * mod.volMult * combinedVolMult * wickScale;
         const dayReturnPct = s.prevClose > 0 ? (s.price - s.prevClose) / s.prevClose : 0;
         const relativeReturn = dayReturnPct - indexDayReturnPct;
         const meanReversion = -relativeReturn * 0.008;
@@ -1145,6 +1149,14 @@
         ) * dtFraction;
 
         const rawReturn = (s.pendingMarketReturn || 0) + driftTotal + marketPulse + shock;
+        const candle = s.intradayCandles[s.intradayCandles.length - 1];
+        if (candle) {
+          const wickPrice = Math.max(s.arb, Math.min(s.ara, roundToTick(s.price * (1 + wickShock))));
+          candle.high = Math.max(candle.high, wickPrice);
+          candle.low = Math.min(candle.low, wickPrice);
+          s.high = Math.max(s.high, wickPrice);
+          s.low = Math.min(s.low, wickPrice);
+        }
 
         // Generated market activity is executed against the same book used by player orders.
         const freeFloatLots = Math.max(1, s.freeFloatLots || 1);
@@ -1220,6 +1232,14 @@
 
       this.index.foreignNet += totalForeignDelta;
       this._refreshIndexState(totalTickVol);
+      const indexWickPrice = this.index.value * (1 + marketPulse);
+      const indexCandle = this.index.intradayCandles[this.index.intradayCandles.length - 1];
+      if (indexCandle) {
+        indexCandle.high = Math.max(indexCandle.high, indexWickPrice);
+        indexCandle.low = Math.min(indexCandle.low, indexWickPrice);
+      }
+      this.index.high = Math.max(this.index.high, indexWickPrice);
+      this.index.low = Math.min(this.index.low, indexWickPrice);
       // Pastikan harga utama (displayIndexValue) selalu sinkron 100% dengan indeks aktual
       this.displayIndexValue = this.index.value;
     }
