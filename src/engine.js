@@ -985,7 +985,7 @@
 
     // Update harga mikro untuk 1/N detik simulasi (agar pergerakan harga halus di layar)
     _stepMarketPrices(dtFraction = 1) {
-      const volScale = Math.sqrt(dtFraction);
+      const volScale = 2.7 * Math.sqrt(dtFraction / CONFIG.TICKS_PER_DAY);
 
       const macro = getMacroState(this.macroState);
       const ihsg30dRet = this._getIndexTrailingReturnPct(22);
@@ -1060,14 +1060,14 @@
         const freeFloatLots = Math.max(1, s.freeFloatLots || 1);
         const dailyTurnoverPct = s.dailyTurnoverPct || (s.tier === 'penny' ? 0.05 : 0.02);
         const targetDailyLots = Math.max(100, freeFloatLots * dailyTurnoverPct);
-        const baseLot = Math.max(1, Math.round(targetDailyLots / 360));
+        const baseLot = targetDailyLots / CONFIG.TICKS_PER_DAY;
         const stockBurst = Math.random() < 0.10 ? (1.8 + Math.random() * 2.8) : (0.25 + Math.exp(gaussianRandom() * 0.55) * 0.65);
         const marketVolSurge = Math.min(6.0, marketVolRegime * (1 + Math.abs(rawReturn) * 380) * mod.volMult * macro.volMult * stockBurst);
         const remainingFreeFloatLots = Math.max(0, freeFloatLots - s.volume);
-        const requestedLots = Math.min(
-          remainingFreeFloatLots,
-          Math.max(1, Math.round(baseLot * dtFraction * marketVolSurge))
-        );
+        const expectedLots = Math.max(0, baseLot * dtFraction * marketVolSurge);
+        const roundedLots = Math.floor(expectedLots) + (Math.random() < expectedLots % 1 ? 1 : 0);
+        const requestedLots = Math.min(remainingFreeFloatLots, roundedLots);
+        if (requestedLots <= 0) continue;
         const marketSide = s.limitStatus === 'ARA'
           ? 'sell'
           : (s.limitStatus === 'ARB' ? 'buy' : (rawReturn >= 0 ? 'buy' : 'sell'));
@@ -1076,9 +1076,12 @@
         const match = OrderBook.sweepOrderBook(book, s, marketSide, requestedLots, null, true);
         if (match.filledLots <= 0) continue;
 
-        const nextPrice = match.priceAfter;
+        const flowImpact = (marketSide === 'buy' ? 1 : -1)
+          * (requestedLots / freeFloatLots) * 0.25;
+        const targetPrice = roundToTick(s.price * (1 + rawReturn + flowImpact));
+        const nextPrice = Math.max(s.arb, Math.min(s.ara, targetPrice));
         const volDelta = match.filledLots;
-        const tradeValue = Math.round(match.grossValue);
+        const tradeValue = Math.round(volDelta * CONFIG.LOT_SIZE * nextPrice);
         totalTickVol += volDelta;
         s.price = nextPrice;
         if (nextPrice > s.high) s.high = nextPrice;
