@@ -1039,7 +1039,10 @@
         const bookPressure = pressureBook ? (pressureBook.lastPulse || 0) : 0;
         const shock = gaussianRandom() * (s.volatility * 1.288 * mod.volMult * combinedVolMult * volScale);
         const dayReturnPct = s.prevClose > 0 ? (s.price - s.prevClose) / s.prevClose : 0;
-        const meanReversion = -(dayReturnPct - indexDayReturnPct) * 0.008;
+        const relativeReturn = dayReturnPct - indexDayReturnPct;
+        const meanReversion = -relativeReturn * 0.008;
+        // Add downside support near ARB while leaving market and stock shock volatility unchanged.
+        const arbRelief = Math.max(0, -dayReturnPct - 0.10) * 0.40;
         // Counter-pressure intra-menit: setiap tarikan naik/turun dalam 1 menit diuji/di-counter pasar
         // sehingga membentuk wick/shadow alami tanpa membuat pergerakan antar-menit jadi liar.
         const curCandle = s.intradayCandles[s.intradayCandles.length - 1];
@@ -1057,6 +1060,7 @@
           mod.driftAdd +
           (bookPressure * s.volatility * 0.04) +
           meanReversion +
+          arbRelief +
           intraCounter
         ) * dtFraction;
 
