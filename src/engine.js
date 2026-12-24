@@ -157,6 +157,7 @@
           domesticNet: 0, // Net Domestic Buy/Sell harian (Rupiah)
           tradeValue: 0, // Total nilai transaksi harian (Trade Flow)
           volume: 0, // dalam lot
+          pendingMarketReturn: 0,
           intradayCandles: [],
           dailyCandles: [],
           companyId: def.ticker,
@@ -186,6 +187,7 @@
         domesticNet: 0,
         tradeValue: 0,
         volume: 0,
+        pendingMarketReturn: 0,
         intradayCandles: [],
         dailyCandles: [],
       };
@@ -922,7 +924,7 @@
     // Detak cepat Order Book: hanya perbarui order book yang sedang dipakai (aktif / top 8 / punya order terbuka)
     pulseOrderBooks(activeTicker = null) {
       if (this.sessionState !== 'running') return;
-      const targets = new Set(Object.keys(this.orderBooks));
+      const targets = new Set(this.stockOrder.slice(0, 8));
       if (activeTicker && this.stocks[activeTicker]) targets.add(activeTicker);
       for (const o of this.openOrders) {
         if (o && o.ticker && this.stocks[o.ticker]) targets.add(o.ticker);
@@ -1025,9 +1027,9 @@
         // Jangan membiarkan transaksi sintetis menyapu sisi berlawanan dan mengubah
         // status ARA/ARB menjadi normal di tick berikutnya.
         if (s.limitStatus === 'ARA' || s.limitStatus === 'ARB') {
+          s.pendingMarketReturn = 0;
           continue;
         }
-        this._ensureOwnershipData(s);
         const mod = getEventModifiersForStock(this.activeEvents, s);
         const pressureBook = this.orderBooks[ticker];
         const bookPressure = pressureBook ? (pressureBook.lastPulse || 0) : 0;
@@ -1054,7 +1056,7 @@
           intraCounter
         ) * dtFraction;
 
-        const rawReturn = driftTotal + marketPulse + shock;
+        const rawReturn = (s.pendingMarketReturn || 0) + driftTotal + marketPulse + shock;
 
         // Generated market activity is executed against the same book used by player orders.
         const freeFloatLots = Math.max(1, s.freeFloatLots || 1);
@@ -1067,19 +1069,24 @@
         const expectedLots = Math.max(0, baseLot * dtFraction * marketVolSurge);
         const roundedLots = Math.floor(expectedLots) + (Math.random() < expectedLots % 1 ? 1 : 0);
         const requestedLots = Math.min(remainingFreeFloatLots, roundedLots);
-        if (requestedLots <= 0) continue;
-        const marketSide = s.limitStatus === 'ARA'
-          ? 'sell'
-          : (s.limitStatus === 'ARB' ? 'buy' : (rawReturn >= 0 ? 'buy' : 'sell'));
+        if (requestedLots <= 0) {
+          s.pendingMarketReturn = rawReturn;
+          continue;
+        }
+        const marketSide = rawReturn >= 0 ? 'buy' : 'sell';
         const book = this.orderBooks[ticker]
           || (this.orderBooks[ticker] = OrderBook.createOrderBook(s, 7));
         const match = OrderBook.sweepOrderBook(book, s, marketSide, requestedLots, null, true);
-        if (match.filledLots <= 0) continue;
+        if (match.filledLots <= 0) {
+          s.pendingMarketReturn = rawReturn;
+          continue;
+        }
 
         const flowImpact = (marketSide === 'buy' ? 1 : -1)
           * (requestedLots / freeFloatLots) * 0.25;
         const targetPrice = roundToTick(s.price * (1 + rawReturn + flowImpact));
         const nextPrice = Math.max(s.arb, Math.min(s.ara, targetPrice));
+        s.pendingMarketReturn = 0;
         const volDelta = match.filledLots;
         const tradeValue = Math.round(volDelta * CONFIG.LOT_SIZE * nextPrice);
         totalTickVol += volDelta;
@@ -1128,9 +1135,25 @@
       this.displayIndexValue = this.index.value;
     }
 
-    // Loop super-halus (dipanggil via requestAnimationFrame) mensimulasikan
-    // bursa berkecepatan tinggi dengan jutaan transaksi per menit.
-    stepHighSpeed(dtSecRaw) {
+    _runMarketUpdates(dtSec, priceScale = 1, matchOrders = false, activeTicker = null) {
+      const stepSec = CONFIG.MARKET_UPDATE_STEP_SEC;
+      this.batchAccumulator += dtSec;
+      const filledOrders = [];
+      let updates = 0;
+
+      while (this.batchAccumulator + 1e-10 >= stepSec) {
+        this.batchAccumulator = Math.max(0, this.batchAccumulator - stepSec);
+        this.pulseOrderBooks(activeTicker);
+        this._stepMarketPrices(stepSec * priceScale);
+        if (matchOrders) filledOrders.push(...this._matchOpenOrders());
+        updates += 1;
+      }
+
+      return { updates, filledOrders };
+    }
+
+    // Simulasi harga memakai langkah tetap 2,0833 ms; UI dirender terpisah sesuai refresh layar.
+    stepHighSpeed(dtSecRaw, activeTicker = null) {
       const dtSec = Math.min(0.1, Math.max(0.001, Number(dtSecRaw) || 0.016));
 
       if (this.sessionState === 'halted') {
@@ -1149,11 +1172,8 @@
 
       if (this.marketPhase === 'preopen') {
         this.phaseFractionalTick = Math.min(CONFIG.PRE_OPEN_TICKS, this.phaseFractionalTick + dtSec);
-        this.batchAccumulator += dtSec;
-        if (this.batchAccumulator >= 0.0020833) {
-          const batchDt = this.batchAccumulator;
-          this.batchAccumulator = 0;
-          this._stepMarketPrices(batchDt * 0.35);
+        const marketUpdate = this._runMarketUpdates(dtSec, 0.35, false, activeTicker);
+        if (marketUpdate.updates > 0) {
           this.displayIndexValue = this.index.value; // Sinkron 100% dengan harga asli simulasi
           this.txPerMin = Math.round(650_000 * (0.85 + Math.random() * 0.3));
         }
@@ -1171,12 +1191,9 @@
 
       if (this.marketPhase === 'preclose') {
         this.phaseFractionalTick = Math.min(CONFIG.PRE_CLOSE_TICKS, this.phaseFractionalTick + dtSec);
-        this.batchAccumulator += dtSec;
-        if (this.batchAccumulator >= 0.0020833) {
-          const batchDt = this.batchAccumulator;
-          this.batchAccumulator = 0;
+        const marketUpdate = this._runMarketUpdates(dtSec, 0.14, false, activeTicker);
+        if (marketUpdate.updates > 0) {
           // Pre-closing lembut agar harga penutupan wajar (tidak liar melebihi +/-1%)
-          this._stepMarketPrices(batchDt * 0.14);
           this.displayIndexValue = this.index.value; // Sinkron 100% dengan harga asli simulasi
           this.txPerMin = Math.round(920_000 * (0.85 + Math.random() * 0.3));
         }
@@ -1193,16 +1210,10 @@
       }
 
       this.fractionalTick = Math.min(CONFIG.TICKS_PER_DAY, this.fractionalTick + dtSec);
-      this.batchAccumulator += dtSec;
 
-      // Simulasi batch harga seluruh 900 saham setiap 50ms (20 Hz)
-      let filledOrders = [];
-      if (this.batchAccumulator >= 0.0020833) {
-        const batchDt = this.batchAccumulator;
-        this.batchAccumulator = 0;
-        this._stepMarketPrices(batchDt);
-        filledOrders = this._matchOpenOrders();
-
+      const marketUpdate = this._runMarketUpdates(dtSec, 1, true, activeTicker);
+      const filledOrders = marketUpdate.filledOrders;
+      if (marketUpdate.updates > 0) {
         const macro = getMacroState(this.macroState);
         const baseTpm = 1_600_000 * macro.volMult * (1 + this.activeEvents.length * 0.18);
         this.txPerMin = Math.round(baseTpm * (0.88 + Math.random() * 0.28));
@@ -1246,9 +1257,7 @@
         return { sessionBreak: false, closed: false };
       }
 
-      // Update harga halus setiap sub-tick (1/4 detik)
-      this._stepMarketPrices(1 / subSteps);
-      const filledOrders = this._matchOpenOrders();
+      const filledOrders = this._runMarketUpdates(1 / subSteps, 1, true).filledOrders;
 
       this.subTickCount = (this.subTickCount || 0) + 1;
       if (this.subTickCount < subSteps) {
@@ -1344,12 +1353,11 @@
         spawnedEvent = this._spawnEvent(false);
       }
 
-      if (!skipPrices) {
-        this._stepMarketPrices(1);
-      }
-
-      // Cek apakah ada Limit Order pemain yang match akibat pergerakan harga
-      const filledOrders = this._matchOpenOrders();
+      // Harga dan matching memakai langkah tetap; skipPrices dipakai oleh loop yang
+      // sudah memproses langkah mikro sebelum detik bursa berganti.
+      const filledOrders = skipPrices
+        ? this._matchOpenOrders()
+        : this._runMarketUpdates(1, 1, true).filledOrders;
 
       // Cek intervensi Trading Halt / Cooling-Off
       const haltCheck = this._checkTradingHalt();
@@ -1579,6 +1587,7 @@
         s.domesticNet = 0;
         s.tradeValue = 0;
         s.volume = 0;
+        s.pendingMarketReturn = 0;
         s.intradayCandles = [];
         this.orderBooks[ticker] = OrderBook.createOrderBook(s, 7);
       }
@@ -2255,6 +2264,7 @@
           s.lateReportStreak = Number(s.lateReportStreak) || 0;
           s.missingReportStreak = Number(s.missingReportStreak) || 0;
           s.lastProcessedFiscalYear = Number.isFinite(s.lastProcessedFiscalYear) ? s.lastProcessedFiscalYear : null;
+          s.pendingMarketReturn = Number(s.pendingMarketReturn) || 0;
           this._ensureOwnershipData(s);
           s.dailyCandles = this._expandCandles(s.dailyCandles, true);
           s.intradayCandles = this._expandCandles(s.intradayCandles, false);

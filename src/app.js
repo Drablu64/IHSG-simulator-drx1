@@ -38,7 +38,6 @@
   let lastFrameTs = null;
   let lastChartFrameTs = 0;
   let orderBookIntervalId = null;
-  let orderBookPulseIntervalId = null;
 
   // Screener filter state
   let searchQuery = '';
@@ -1268,18 +1267,13 @@
 
   function startTimerLoop() {
     if (!orderBookIntervalId) {
-      // Refresh both order-book panels frequently enough to follow live matches.
+      // Refresh displayed order books once per browser frame; simulation data updates independently at 480 Hz.
       orderBookIntervalId = setInterval(() => {
         if (engine.sessionState === 'running') {
           renderOrderBook();
           renderFullOrderBookTab();
         }
-      }, 100);
-    }
-    if (!orderBookPulseIntervalId) {
-      orderBookPulseIntervalId = setInterval(() => {
-        if (engine.sessionState === 'running') engine.pulseOrderBooks(selectedOrderTicker);
-      }, 280);
+      }, 1000 / 60);
     }
     if (simRafId) return;
     lastFrameTs = performance.now();
@@ -1294,7 +1288,7 @@
       const dtSec = Math.min(0.1, Math.max(0.001, (now - lastFrameTs) / 1000));
       lastFrameTs = now;
 
-      const res = engine.stepHighSpeed(dtSec);
+      const res = engine.stepHighSpeed(dtSec, selectedOrderTicker);
 
       if (res.filledOrders && res.filledOrders.length > 0) {
         for (const fo of res.filledOrders) {
@@ -1325,9 +1319,8 @@
           engine.saveToStorage();
         }
       } else {
-        // Optimasi CPU/GPU: update visual grafik, order panel, & running trade tiap 50ms (20 FPS)
-        // agar tidak menggambar ulang Canvas 60-144x per detik tanpa mengubah kecepatan simulasi.
-        if (now - lastChartFrameTs >= 2.0833) {
+        // Simulasi berjalan 480 Hz; visual mengikuti refresh rate layar melalui requestAnimationFrame.
+        if (now - lastChartFrameTs >= CONFIG.MARKET_UPDATE_STEP_SEC * 1000) {
           lastChartFrameTs = now;
           renderHud();
           renderChartSection();
@@ -1364,10 +1357,6 @@
     if (orderBookIntervalId) {
       clearInterval(orderBookIntervalId);
       orderBookIntervalId = null;
-    }
-    if (orderBookPulseIntervalId) {
-      clearInterval(orderBookPulseIntervalId);
-      orderBookPulseIntervalId = null;
     }
   }
 
