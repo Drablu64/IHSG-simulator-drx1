@@ -131,7 +131,7 @@
       // Dynamic impact: berita aktif & arsip berita non-aktif (maks 3 hari bursa setelah non-aktif)
       this.activeEvents = [];
       this.archivedEvents = [];
-      this.bandarEventsToday = 0; // Maksimal 2 berita bandar per hari bursa
+      this.bandarEventsToday = 0; // Maksimal 8 berita bandar per hari bursa
       this.nextEventCountdown = 14; // detik sampai event baru muncul
 
       // Inisialisasi 75 saham
@@ -361,14 +361,91 @@
       });
     }
 
-    _getIpoSchedule(year) {
+    _getIpoScheduleStartId(year) {
+      const currentYear = Number(this.currentDate.slice(0, 4));
+      if (year === currentYear) {
+        const currentSchedule = this.ipoSchedules[year] || [];
+        const pastIpos = currentSchedule.filter((entry) => (entry.dateISO || entry) < this.currentDate).length;
+        return this.nextListingId - pastIpos;
+      }
+
+      let nextId = this._getIpoScheduleStartId(currentYear);
+      for (let scheduleYear = currentYear; scheduleYear < year; scheduleYear++) {
+        const schedule = this._getIpoSchedule(scheduleYear, nextId);
+        nextId += scheduleYear === currentYear
+          ? schedule.filter((entry) => entry.dateISO >= this.currentDate).length
+          : schedule.length;
+      }
+      return nextId;
+    }
+
+    _createIpoAnnouncement(dateISO, listingId, reservedTickers) {
+      const rng = seededRandom(hashText(`issuer-${listingId}-${dateISO}`));
+      const sectors = Object.keys(window.IHSG.SECTOR_COLORS || {});
+      const sector = sectors[Math.floor(rng() * sectors.length)] || 'Teknologi';
+      const tierRoll = rng();
+      const tier = tierRoll < 0.12 ? 'bluechip' : tierRoll < 0.42 ? 'midcap' : tierRoll < 0.78 ? 'smallcap' : 'penny';
+      const tickerRng = seededRandom(hashText(`ipo-ticker-${listingId}-${dateISO}`));
+      const capacity = CONFIG.MAX_STOCK_CODES || (26 ** 4);
+      let codeIndex = Math.floor(tickerRng() * capacity);
+      let ticker = null;
+      for (let checked = 0; checked < capacity; checked++) {
+        const candidate = tickerFromIndex(codeIndex);
+        if (!reservedTickers.has(candidate)) {
+          ticker = candidate;
+          reservedTickers.add(candidate);
+          break;
+        }
+        codeIndex = (codeIndex + 1) % capacity;
+      }
+      return { dateISO, ticker, sector, tier };
+    }
+
+    _getIpoSchedule(year, firstListingId = null) {
       if (!this.ipoSchedules[year]) {
         const rng = seededRandom(hashText(`ipo-${year}`));
         const count = 20 + Math.floor(rng() * 41);
         const dates = tradingDatesForYear(year, year === Number(CONFIG.START_DATE_ISO.slice(0, 4)) ? CONFIG.START_DATE_ISO : '');
         this.ipoSchedules[year] = Array.from({ length: count }, () => dates[Math.floor(rng() * dates.length)]).sort();
       }
+
+      const schedule = this.ipoSchedules[year];
+      if (schedule.every((entry) => entry && typeof entry === 'object' && entry.ticker && entry.sector && entry.tier)) {
+        return schedule;
+      }
+
+      const baseListingId = firstListingId ?? this._getIpoScheduleStartId(year);
+      const reservedTickers = new Set(this.stockOrder);
+      for (const entries of Object.values(this.ipoSchedules)) {
+        for (const entry of entries) {
+          if (entry && typeof entry === 'object' && entry.ticker) reservedTickers.add(entry.ticker);
+        }
+      }
+      this.ipoSchedules[year] = schedule.map((entry, index) => {
+        if (entry && typeof entry === 'object' && entry.ticker && entry.sector && entry.tier) {
+          reservedTickers.add(entry.ticker);
+          return entry;
+        }
+        const dateISO = typeof entry === 'string' ? entry : entry.dateISO;
+        return this._createIpoAnnouncement(dateISO, baseListingId + index, reservedTickers);
+      });
       return this.ipoSchedules[year];
+    }
+
+    getUpcomingIpos(limit = 6) {
+      const currentYear = Number(this.currentDate.slice(0, 4));
+      let firstListingId = this._getIpoScheduleStartId(currentYear);
+      const upcoming = [];
+      for (let year = currentYear; year <= currentYear + 2 && upcoming.length < limit; year++) {
+        const schedule = this._getIpoSchedule(year, firstListingId);
+        upcoming.push(...schedule.filter((entry) => entry.dateISO >= this.currentDate));
+        firstListingId += year === currentYear
+          ? schedule.filter((entry) => entry.dateISO >= this.currentDate).length
+          : schedule.length;
+      }
+      return upcoming
+        .sort((a, b) => a.dateISO.localeCompare(b.dateISO))
+        .slice(0, Math.max(0, limit));
     }
 
     _allocateTicker() {
@@ -408,9 +485,12 @@
       return event;
     }
 
-    _createIpo(dateISO) {
+    _createIpo(dateISO, announcement = null) {
       if (this.stockOrder.length >= (CONFIG.MAX_STOCK_CODES || (26 ** 4))) return null;
-      const ticker = this._allocateTicker();
+      const allocatedTicker = this._allocateTicker();
+      const ticker = announcement && announcement.ticker && !this.stocks[announcement.ticker]
+        ? announcement.ticker
+        : allocatedTicker;
       if (!ticker) return null;
 
       const listingId = this.nextListingId++;
@@ -516,8 +596,8 @@
     _processCorporateActions() {
       const year = Number(this.currentDate.slice(0, 4));
       const ipoDates = this._getIpoSchedule(year);
-      const scheduledIpos = ipoDates.filter((date) => date === this.currentDate).length;
-      for (let i = 0; i < scheduledIpos; i++) this._createIpo(this.currentDate);
+      const scheduledIpos = ipoDates.filter((entry) => entry.dateISO === this.currentDate);
+      for (const announcement of scheduledIpos) this._createIpo(this.currentDate, announcement);
 
       const fiscalYear = year - 1;
       for (const ticker of [...this.stockOrder]) {

@@ -1257,6 +1257,53 @@
     }).join('');
   }
 
+  function renderUpcomingIpos() {
+    const container = $('ipo-announcements');
+    const upcoming = engine.getUpcomingIpos(6);
+    container.innerHTML = '';
+
+    if (!upcoming.length) {
+      const empty = document.createElement('p');
+      empty.className = 'ipo-empty muted-small';
+      empty.textContent = 'Belum ada jadwal IPO mendatang.';
+      container.appendChild(empty);
+      return;
+    }
+
+    const todayUtc = Date.parse(`${engine.currentDate}T00:00:00Z`);
+    const fragment = document.createDocumentFragment();
+    for (const ipo of upcoming) {
+      const daysUntil = Math.max(0, Math.round((Date.parse(`${ipo.dateISO}T00:00:00Z`) - todayUtc) / 86_400_000));
+      const card = document.createElement('article');
+      card.className = 'ipo-card';
+
+      const identity = document.createElement('div');
+      identity.className = 'ipo-identity';
+      const ticker = document.createElement('strong');
+      ticker.className = 'ipo-ticker mono';
+      ticker.textContent = ipo.ticker || 'Emiten baru';
+      const company = document.createElement('span');
+      company.className = 'ipo-company';
+      company.textContent = ipo.ticker ? `PT ${ipo.ticker} ${ipo.sector} Tbk` : `Emiten baru · ${ipo.sector}`;
+      identity.append(ticker, company);
+
+      const details = document.createElement('div');
+      details.className = 'ipo-details';
+      const sector = document.createElement('span');
+      sector.textContent = `${ipo.sector} · ${tierLabel(ipo.tier)}`;
+      const date = document.createElement('strong');
+      date.textContent = formatLongDate(ipo.dateISO);
+      const countdown = document.createElement('span');
+      countdown.className = 'ipo-countdown';
+      countdown.textContent = daysUntil === 0 ? 'Listing hari ini' : `Listing ${daysUntil} hari lagi`;
+      details.append(sector, date, countdown);
+
+      card.append(identity, details);
+      fragment.appendChild(card);
+    }
+    container.appendChild(fragment);
+  }
+
   function switchRightTab(target) {
     document.querySelectorAll('.rtab-btn').forEach((b) => b.classList.toggle('active', b.dataset.rtab === target));
     document.querySelectorAll('.rtab-content').forEach((c) => c.classList.toggle('active', c.id === `rtab-${target}`));
@@ -1264,6 +1311,7 @@
 
   function renderAll() {
     renderHud();
+    renderUpcomingIpos();
     renderMarketList();
     updateOrderSelectPriceLabels();
     renderChartSection();

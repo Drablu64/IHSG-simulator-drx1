@@ -250,6 +250,54 @@ body {
 .panel-header h2 { margin: 0; font-size: 13.5px; font-weight: 700; }
 .muted-small { font-size: 11px; color: var(--text-muted); }
 
+/* Upcoming IPO announcements */
+.ipo-panel { min-width: 0; }
+.ipo-panel-header { align-items: center; gap: 8px; }
+.ipo-panel-header > div { display: flex; flex-direction: column; gap: 3px; }
+.ipo-notice-badge {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: 999px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}
+.ipo-announcements {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 8px;
+}
+.ipo-card {
+  min-width: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-card);
+}
+.ipo-identity,
+.ipo-details { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ipo-ticker { color: var(--text); font-size: 13px; }
+.ipo-company {
+  max-width: 190px;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ipo-details { flex: 0 0 auto; align-items: flex-end; text-align: right; }
+.ipo-details > span:first-child { color: var(--text-muted); font-size: 10px; }
+.ipo-details > strong { font-size: 10.5px; }
+.ipo-countdown { color: var(--accent); font-size: 10px; font-weight: 700; }
+.ipo-empty { grid-column: 1 / -1; margin: 0; }
+
 /* Left Screener */
 .market-list-panel { display: flex; flex-direction: column; gap: 7px; }
 
@@ -905,6 +953,14 @@ body {
     margin-left: auto;
     font-size: 10.5px;
   }
+
+  .ipo-panel { padding: 9px; }
+  .ipo-panel-header { align-items: flex-start; }
+  .ipo-panel-header .muted-small { line-height: 1.35; }
+  .ipo-notice-badge { font-size: 8px; padding: 4px 6px; }
+  .ipo-announcements { grid-template-columns: 1fr; gap: 6px; }
+  .ipo-card { padding: 8px; }
+  .ipo-company { max-width: 46vw; }
 
   /* Urutan mobile: grafik, order, portofolio, lalu panel sekunder. */
   .main-grid { display: flex; flex-direction: column; align-items: stretch; }
