@@ -525,7 +525,8 @@ body {
 .fc-label { display: block; font-size: 9px; color: var(--text-dim); margin-bottom: 2px; }
 .flow-card strong { font-size: 10.5px; }
 .obk-mode-bar { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 7px; flex-wrap: wrap; }
-.obk-full-wrap { max-height: 430px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; background: #0b1220; padding: 4px; }
+.obk-full-wrap { display: flex; flex-direction: column; gap: 2px; max-height: 430px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; background: #0b1220; padding: 4px; }
+.obk-full-wrap .obk-row { flex: 0 0 auto; }
 .obk-ladder-row { display: grid; grid-template-columns: 1fr 72px 1fr; gap: 4px; align-items: center; font-size: 10.5px; padding: 2px 5px; border-bottom: 1px solid rgba(148, 163, 184, 0.06); cursor: pointer; }
 .obk-ladder-row:hover { background: rgba(56, 189, 248, 0.08); }
 .obk-ladder-row.is-last { background: rgba(56, 189, 248, 0.16); outline: 1px solid rgba(56, 189, 248, 0.4); }

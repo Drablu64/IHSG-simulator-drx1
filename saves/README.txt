@@ -10,6 +10,8 @@ Cara menggunakan di browser (Brave / Chrome / Edge):
 3. Klik "Import File (.json)" untuk memuat kembali progres dari file save yang tersimpan.
 
 Catatan:
-- Sistem web sementara juga tetap melakukan auto-save ke browser (localStorage)
-  sehingga progres tidak hilang saat halaman di-refresh.
+- Auto-save menyimpan progres ringkas di localStorage dan histori grafik lengkap
+  (intraday hari ini serta maksimal 252 hari bursa) di IndexedDB browser.
+- Slot save dan ekspor JSON mencakup histori grafik; IndexedDB merupakan
+  penyimpanan bawaan browser dan tidak memerlukan layanan berbayar.
 - Jangan mengedit struktur JSON secara manual kecuali memahami formatnya.

@@ -14,7 +14,7 @@
     tickToMarketClock,
     tickToDetailedClock,
     MarketEngine,
-    getNextDividendDay,
+    getNextDividendEvent,
     isDividendDay,
     ARCHIVE_RETENTION_DAYS,
     StockChart,
@@ -24,7 +24,7 @@
   } = window.IHSG;
 
   const engine = new MarketEngine();
-  const loadedFromSave = engine.loadFromStorage();
+  let loadedFromSave = false;
 
   // UI State
   let selectedChartTicker = 'IHSG';
@@ -114,6 +114,7 @@
       opt.textContent = sec;
       secSelect.appendChild(opt);
     }
+    secSelect.value = sectorFilter;
   }
 
   function updateOrderSelectPriceLabels() {
@@ -317,7 +318,7 @@
     for (const { s, chg, chgPct, weight } of visibleItems) {
       const btn = document.createElement('button');
       btn.className = `instrument-card ${selectedChartTicker === s.ticker ? 'active' : ''}`;
-      const divBadge = isDividendDay(s, engine.day) ? '<span class="badge-div">DIV</span>' : '';
+      const divBadge = isDividendDay(s, engine.day, engine.currentDate) ? '<span class="badge-div">DIV</span>' : '';
       const limitBadge = s.limitStatus !== 'normal' ? `<span class="badge-limit ${s.limitStatus}">${s.limitStatus}</span>` : '';
       const tierBadge = (s.tier === 'penny' || s.tier === 'smallcap')
         ? `<span class="badge-tier ${s.tier}">${s.tier === 'penny' ? 'PENNY' : 'SMALL'}</span>`
@@ -484,9 +485,10 @@
     $('order-weight').textContent = `Bobot: ${weight.toFixed(2)}%`;
 
     if (s.dividendPerShare > 0) {
-      const nextDiv = getNextDividendDay(s, engine.day);
-      const statusText = nextDiv === engine.day ? 'HARI INI!' : `Hari ${nextDiv}`;
-      $('order-dividend').textContent = `Div: ${formatIDR(s.dividendPerShare * CONFIG.LOT_SIZE)}/lot (${statusText})`;
+      const nextDiv = getNextDividendEvent(s, engine.currentDate);
+      const statusText = nextDiv && nextDiv.dateISO === engine.currentDate ? 'HARI INI!' : (nextDiv ? formatShortDate(nextDiv.dateISO) : '—');
+      const perLot = nextDiv ? nextDiv.perShare * CONFIG.LOT_SIZE : s.dividendPerShare * CONFIG.LOT_SIZE;
+      $('order-dividend').textContent = `Div: ${formatIDR(perLot)}/lot (${statusText})`;
     } else {
       $('order-dividend').textContent = 'Div: Tidak rutin';
     }
@@ -795,15 +797,16 @@
     const dividendStocks = engine.stockOrder
       .map((t) => engine.stocks[t])
       .filter((s) => s.dividendPerShare > 0)
-      .map((s) => ({ s, nextDay: getNextDividendDay(s, engine.day) }))
-      .sort((a, b) => a.nextDay - b.nextDay)
+      .map((s) => ({ s, nextEvent: getNextDividendEvent(s, engine.currentDate) }))
+      .sort((a, b) => (a.nextEvent?.dateISO || '9999').localeCompare(b.nextEvent?.dateISO || '9999'))
       .slice(0, 14);
 
-    for (const { s, nextDay } of dividendStocks) {
+    for (const { s, nextEvent } of dividendStocks) {
       const chip = document.createElement('div');
-      const isToday = nextDay === engine.day;
+      const isToday = nextEvent && nextEvent.dateISO === engine.currentDate;
+      const perLot = nextEvent ? nextEvent.perShare * CONFIG.LOT_SIZE : s.dividendPerShare * CONFIG.LOT_SIZE;
       chip.className = `div-chip ${isToday ? 'today' : ''}`;
-      chip.innerHTML = `<strong>${s.ticker}</strong>: ${formatIDR(s.dividendPerShare * CONFIG.LOT_SIZE)}/lot · ${isToday ? '<strong>Hari ini!</strong>' : `H${nextDay}`}`;
+      chip.innerHTML = `<strong>${s.ticker}</strong>: ${formatIDR(perLot)}/lot · ${isToday ? '<strong>Hari ini!</strong>' : (nextEvent ? formatShortDate(nextEvent.dateISO) : '—')}`;
       sched.appendChild(chip);
     }
 
@@ -989,8 +992,8 @@
         <button class="btn btn-ghost" data-del-slot="${sl.slot}" ${sl.exists ? '' : 'disabled'}>Hapus</button>
       </div>
     `;
-      card.querySelector(`[data-save-slot="${sl.slot}"]`).addEventListener('click', () => {
-        const res = SaveStorage.saveSlot(sl.slot, engine.getSnapshot(), `Slot ${sl.slot}`);
+      card.querySelector(`[data-save-slot="${sl.slot}"]`).addEventListener('click', async () => {
+        const res = await SaveStorage.saveSlot(sl.slot, engine.getSnapshot(), `Slot ${sl.slot}`);
         if (res.ok) {
           showToast(`Progres disimpan ke Slot ${sl.slot}.`, 'success');
           renderSaveManager();
@@ -998,8 +1001,8 @@
           showToast(res.error || 'Gagal menyimpan slot.', 'error');
         }
       });
-      card.querySelector(`[data-load-slot="${sl.slot}"]`).addEventListener('click', () => {
-        const env = SaveStorage.loadSlot(sl.slot);
+      card.querySelector(`[data-load-slot="${sl.slot}"]`).addEventListener('click', async () => {
+        const env = await SaveStorage.loadFullSlot(sl.slot);
         if (env && env.data && engine.applySnapshot(env.data)) {
           stopTimerLoop();
           engine.saveToStorage();
@@ -1013,8 +1016,12 @@
           showToast(`Slot ${sl.slot} tidak valid atau kosong.`, 'error');
         }
       });
-      card.querySelector(`[data-del-slot="${sl.slot}"]`).addEventListener('click', () => {
-        SaveStorage.deleteSlot(sl.slot);
+      card.querySelector(`[data-del-slot="${sl.slot}"]`).addEventListener('click', async () => {
+        const deleted = await SaveStorage.deleteSlot(sl.slot);
+        if (!deleted) {
+          showToast(`Gagal menghapus Slot ${sl.slot}.`, 'error');
+          return;
+        }
         showToast(`Slot ${sl.slot} dihapus.`, 'info');
         renderSaveManager();
       });
@@ -1033,8 +1040,9 @@
     $('info-tier').textContent = `Tier: ${tierLabel(s.tier)}`;
     $('info-weight').textContent = `Bobot: ${weight.toFixed(2)}%`;
     if (s.dividendPerShare > 0) {
-      const nextDiv = getNextDividendDay(s, engine.day);
-      $('info-dividend').textContent = `Div: ${formatIDR(s.dividendPerShare * CONFIG.LOT_SIZE)}/lot (H${nextDiv})`;
+      const nextDiv = getNextDividendEvent(s, engine.currentDate);
+      const perLot = nextDiv ? nextDiv.perShare * CONFIG.LOT_SIZE : s.dividendPerShare * CONFIG.LOT_SIZE;
+      $('info-dividend').textContent = `Div: ${formatIDR(perLot)}/lot (${nextDiv ? formatShortDate(nextDiv.dateISO) : '—'})`;
     } else {
       $('info-dividend').textContent = 'Div: Tidak rutin';
     }
@@ -1101,48 +1109,56 @@
     $('obk-mode-full').classList.toggle('active', orderBookViewMode === 'full');
 
     const wrap = $('obk-full-wrap');
+    const previousScrollTop = wrap.scrollTop;
+    let displayRows;
     if (orderBookViewMode === 'full') {
-      const rows = OrderBook.buildFullPriceLadder(book, s, engine.openOrders);
-      wrap.innerHTML = rows.map((r) => {
-        const bTxt = r.bidLots > 0 ? `${formatNumber(r.bidLots)}${r.myBid > 0 ? '<span class="you-badge">YOU</span>' : ''}` : '';
-        const aTxt = r.askLots > 0 ? `${formatNumber(r.askLots)}${r.myAsk > 0 ? '<span class="you-badge">YOU</span>' : ''}` : '';
-        return `<div class="obk-ladder-row ${r.isLast ? 'is-last' : ''}" data-ladder-price="${r.price}">
-        <span class="pos">${bTxt}</span>
-        <span class="obk-ladder-price">${formatNumber(r.price)}</span>
-        <span class="neg" style="text-align:right">${aTxt}</span>
-      </div>`;
-      }).join('');
-      wrap.querySelectorAll('.obk-ladder-row').forEach((row) => {
-        row.addEventListener('click', () => {
-          const p = Number(row.dataset.ladderPrice);
-          if (!p) return;
-          orderType = 'limit';
-          $('order-price-input').value = p;
-          $('order-price-input').step = getTickSize(p);
-          switchRightTab('order');
-          renderOrderPanel();
-        });
-      });
+      displayRows = OrderBook.buildFullPriceLadder(book, s, engine.openOrders).map((row) => ({
+        bid: { price: row.price, lots: row.bidLots, myLots: row.myBid },
+        ask: { price: row.price, lots: row.askLots, myLots: row.myAsk },
+        isLast: row.isLast,
+      }));
     } else {
       const merged = OrderBook.mergePlayerOrdersIntoDisplay(book, engine.openOrders, s.ticker);
       const levels = Math.max(merged.bids.length, merged.asks.length);
-      let html = '';
-      for (let i = 0; i < levels; i++) {
-        const b = merged.bids[i] || { price: s.arb, lots: 0, myLots: 0 };
-        const a = merged.asks[i] || { price: s.ara, lots: 0, myLots: 0 };
-        html += `<div class="obk-row">
-        <div class="obk-cell obk-bid">
-          <span>${b.lots > 0 ? formatNumber(b.lots) : '—'}${b.myLots > 0 ? '<span class="you-badge">YOU</span>' : ''}</span>
+      displayRows = Array.from({ length: levels }, (_, i) => ({
+        bid: merged.bids[i] || { price: s.arb, lots: 0, myLots: 0 },
+        ask: merged.asks[i] || { price: s.ara, lots: 0, myLots: 0 },
+        isLast: false,
+      }));
+    }
+    const maxLot = Math.max(1, ...displayRows.flatMap((row) => [row.bid.lots, row.ask.lots]));
+    wrap.innerHTML = displayRows.map((row) => {
+      const b = row.bid;
+      const a = row.ask;
+      const bPct = Math.min(100, (b.lots / maxLot) * 100).toFixed(1);
+      const aPct = Math.min(100, (a.lots / maxLot) * 100).toFixed(1);
+      const bYou = b.myLots > 0 ? '<span class="you-badge">YOU</span>' : '';
+      const aYou = a.myLots > 0 ? '<span class="you-badge">YOU</span>' : '';
+      return `<div class="obk-row ${row.isLast ? 'is-last' : ''}">
+        <div class="obk-cell obk-bid ${b.lots > 0 ? 'clickable' : ''}" data-pick-price="${b.lots > 0 ? b.price : ''}" data-pick-side="buy">
+          <div class="obk-depth" style="width:${bPct}%"></div>
+          <span>${b.lots > 0 ? formatNumber(b.lots) : '—'}${bYou}</span>
           <span class="obk-bid-price">${b.lots > 0 ? formatNumber(b.price) : '—'}</span>
         </div>
-        <div class="obk-cell obk-ask">
+        <div class="obk-cell obk-ask ${a.lots > 0 ? 'clickable' : ''}" data-pick-price="${a.lots > 0 ? a.price : ''}" data-pick-side="sell">
+          <div class="obk-depth" style="width:${aPct}%"></div>
           <span class="obk-ask-price">${a.lots > 0 ? formatNumber(a.price) : '—'}</span>
-          <span>${a.lots > 0 ? formatNumber(a.lots) : '—'}${a.myLots > 0 ? '<span class="you-badge">YOU</span>' : ''}</span>
+          <span>${a.lots > 0 ? formatNumber(a.lots) : '—'}${aYou}</span>
         </div>
       </div>`;
-      }
-      wrap.innerHTML = html;
-    }
+    }).join('');
+    wrap.scrollTop = previousScrollTop;
+    wrap.querySelectorAll('.obk-cell.clickable').forEach((cell) => {
+      cell.addEventListener('click', () => {
+        const price = Number(cell.dataset.pickPrice);
+        if (!price) return;
+        orderType = 'limit';
+        setOrderSide(cell.dataset.pickSide);
+        $('order-price-input').value = price;
+        $('order-price-input').step = getTickSize(price);
+        switchRightTab('order');
+      });
+    });
 
     // Running Trade khusus saham yang sedang dipilih
     $('rt-stock-ticker').textContent = s.ticker;
@@ -1381,6 +1397,10 @@
   function advanceNextDay() {
     $('day-end-modal').classList.add('hidden');
     if (engine.advanceToNextDay()) {
+      if (!engine.stocks[selectedOrderTicker]) selectedOrderTicker = engine.stockOrder[0];
+      if (selectedChartTicker !== 'IHSG' && !engine.stocks[selectedChartTicker]) selectedChartTicker = 'IHSG';
+      buildStaticSelects();
+      syncLimitPriceToMarket();
       engine.saveToStorage();
       renderAll();
       startTimerLoop();
@@ -1442,11 +1462,17 @@
       openDayEndModal(res.summary);
     });
 
-    $('btn-reset').addEventListener('click', () => {
+    $('btn-reset').addEventListener('click', async () => {
       const confirmed = window.confirm('Reset seluruh simulasi kembali ke Jumat, 1 Januari 2027 dengan modal awal Rp 1.000.000.000?');
       if (!confirmed) return;
       stopTimerLoop();
-      if (SaveStorage) SaveStorage.clearAuto();
+      if (SaveStorage) {
+        try {
+          await SaveStorage.clearAuto();
+        } catch (error) {
+          showToast(`Gagal membersihkan histori tersimpan: ${error.message}`, 'error');
+        }
+      }
       engine.reset();
       selectedChartTicker = 'IHSG';
       selectedOrderTicker = engine.stockOrder[0];
@@ -1463,9 +1489,9 @@
     $('btn-close-save-modal').addEventListener('click', () => {
       $('save-manager-modal').classList.add('hidden');
     });
-    $('btn-save-now').addEventListener('click', () => {
+    $('btn-save-now').addEventListener('click', async () => {
       if (!SaveStorage) return;
-      const res = SaveStorage.saveAuto(engine.getSnapshot());
+      const res = await SaveStorage.saveAuto(engine.getSnapshot());
       if (res.ok) {
         showToast('Auto-save berhasil diperbarui.', 'success');
         renderSaveManager();
@@ -1722,23 +1748,37 @@
     $('btn-next-day').addEventListener('click', advanceNextDay);
   }
 
-  // Init
-  buildStaticSelects();
-  syncLimitPriceToMarket();
-  syncMobileDisclosure();
-  const mobileLayoutQuery = window.matchMedia('(max-width: 640px)');
-  if (mobileLayoutQuery.addEventListener) {
-    mobileLayoutQuery.addEventListener('change', syncMobileDisclosure);
-  } else {
-    mobileLayoutQuery.addListener(syncMobileDisclosure);
-  }
-  bindEvents();
-  renderAll();
+  async function initializeApp() {
+    window.addEventListener('ihsg-storage-error', (event) => {
+      showToast(`Peringatan penyimpanan: ${event.detail && event.detail.message ? event.detail.message : 'histori penuh gagal disimpan.'}`, 'error');
+    });
+    try {
+      loadedFromSave = await engine.loadFullFromStorage();
+    } catch (error) {
+      showToast(`Histori IndexedDB tidak dapat dimuat: ${error.message}`, 'error');
+    }
+    if (!loadedFromSave) loadedFromSave = engine.loadFromStorage();
+    if (!engine.stocks[selectedOrderTicker]) selectedOrderTicker = engine.stockOrder[0];
+    if (selectedChartTicker !== 'IHSG' && !engine.stocks[selectedChartTicker]) selectedChartTicker = 'IHSG';
+    buildStaticSelects();
+    syncLimitPriceToMarket();
+    syncMobileDisclosure();
+    const mobileLayoutQuery = window.matchMedia('(max-width: 640px)');
+    if (mobileLayoutQuery.addEventListener) {
+      mobileLayoutQuery.addEventListener('change', syncMobileDisclosure);
+    } else {
+      mobileLayoutQuery.addListener(syncMobileDisclosure);
+    }
+    bindEvents();
+    renderAll();
 
-  if (loadedFromSave) {
-    showToast(`Progres tersimpan dimuat (${formatShortDate(engine.currentDate)}).`, 'info');
-    if (engine.sessionState === 'closed' && engine.lastDaySummary) {
-      openDayEndModal(engine.lastDaySummary);
+    if (loadedFromSave) {
+      showToast(`Progres tersimpan dimuat (${formatShortDate(engine.currentDate)}).`, 'info');
+      if (engine.sessionState === 'closed' && engine.lastDaySummary) {
+        openDayEndModal(engine.lastDaySummary);
+      }
     }
   }
+
+  initializeApp();
 })();
