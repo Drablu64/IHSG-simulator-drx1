@@ -20,11 +20,11 @@ const CONFIG = {
   TICKS_PER_DAY: 360, // Total perdagangan reguler 1 hari bursa = 2 sesi (6 menit simulasi)
   MARKET_UPDATE_STEP_SEC: 1 / 480, // Resolusi waktu pasar 2,0833 ms; kalkulasi harga dibatch per frame
   MARKET_VOLATILITY_MULTIPLIER: 1.5, // Pergerakan moderat agar perubahan harga lebih terlihat
-  INTRABAR_WICK_MULTIPLIER: 6, // Memperlebar high/low dalam candle tanpa mengubah harga terakhir
+  INTRABAR_WICK_MULTIPLIER: 0, // Memperlebar high/low dalam candle tanpa mengubah harga terakhir
   INTRADAY_CANDLE_TICKS: 1, // 1 candle intraday = 1 detik simulasi = 1 menit bursa (180 candle/sesi, 360/hari)
   START_DATE_ISO: '2027-01-01', // Hari bursa pertama tahun 2027 (Jumat, 1 Januari 2027)
   WARMUP_TRADING_DAYS: 252, // 1 tahun hari bursa riwayat awal (1999)
-  TRADING_HALT_LEVEL1_PCT: -5.0, // Halt Level 1 jika IHSG turun >= 5%
+  TRADING_HALT_LEVEL1_PCT: -5.5, // Halt Level 1 jika IHSG turun >= 5%
   TRADING_HALT_LEVEL2_PCT: -10.0, // Halt Level 2 jika IHSG turun >= 10%
   TRADING_SUSPEND_PCT: -15.0, // Suspend sampai akhir hari jika IHSG turun >= 15%
   TRADING_COOLOFF_UP_PCT: 10.0, // Cooling-off halt jika IHSG melonjak >= +10%
