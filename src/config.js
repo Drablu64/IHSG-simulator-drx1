@@ -18,6 +18,7 @@ const CONFIG = {
   SESSION_1_TICKS: 180, // Sesi I: 09:00 - 12:00 (180 detik)
   SESSION_2_TICKS: 180, // Sesi II: 13:30 - 16:00 (180 detik)
   TICKS_PER_DAY: 360, // Total perdagangan reguler 1 hari bursa = 2 sesi (6 menit simulasi)
+  MARKET_UPDATE_STEP_SEC: 1 / 480, // Pembaruan pasar setiap 2,0833 ms simulasi
   INTRADAY_CANDLE_TICKS: 1, // 1 candle intraday = 1 detik simulasi = 1 menit bursa (180 candle/sesi, 360/hari)
   START_DATE_ISO: '2027-01-01', // Hari bursa pertama tahun 2027 (Jumat, 1 Januari 2027)
   WARMUP_TRADING_DAYS: 252, // 1 tahun hari bursa riwayat awal (1999)
