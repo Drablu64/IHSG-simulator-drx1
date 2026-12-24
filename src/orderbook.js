@@ -29,8 +29,16 @@ function tierBaseLot(tier) {
   return 340; // penny
 }
 
+function getDisplayBaseLot(stock) {
+  if (stock && Number.isFinite(stock.freeFloatLots) && stock.freeFloatLots > 0) {
+    const scaled = stock.freeFloatLots * 0.00035;
+    return Math.max(10, Math.min(2600, Math.round(scaled)));
+  }
+  return tierBaseLot(stock.tier);
+}
+
 function createOrderBook(stock, levels = 7) {
-  const base = tierBaseLot(stock.tier);
+  const base = getDisplayBaseLot(stock);
   const bids = [];
   const asks = [];
 
@@ -55,7 +63,8 @@ function createOrderBook(stock, levels = 7) {
 
 function normalizeBookLimits(book, stock, levels = 7) {
   const { CONFIG } = window.IHSG;
-  const base = tierBaseLot(stock.tier);
+  const base = getDisplayBaseLot(stock);
+  const capLimitLots = (lots) => Math.min(base * 8, Math.max(base * 1.5, Math.round(lots)));
 
   // Pastikan harga bid/ask selalu selaras dengan harga pasar & tidak melampaui ARA/ARB
   let bidCursor = stock.price;
@@ -73,13 +82,13 @@ function normalizeBookLimits(book, stock, levels = 7) {
 
       const ap = i === 0 ? stock.arb : stepPriceUp(stock.arb, i);
       book.asks[i].price = Math.min(stock.ara, ap);
-      book.asks[i].lots = Math.max(base * 3, Math.round(book.asks[i].lots * (i === 0 ? 1.8 : 1.0)));
+      book.asks[i].lots = capLimitLots(Math.max(base * 3, Math.round(book.asks[i].lots * (i === 0 ? 1.8 : 1.0))));
       book.asks[i].freq = Math.max(12, Math.round(book.asks[i].freq));
     } else if (stock.limitStatus === 'ARA') {
       // Terkunci ARA: tidak ada antrean jual (Offer kosong), Bid menumpuk tebal
       const bp = i === 0 ? stock.ara : stepPriceDown(stock.ara, i);
       book.bids[i].price = Math.max(CONFIG.MIN_STOCK_PRICE, bp);
-      book.bids[i].lots = Math.max(base * 3, Math.round(book.bids[i].lots * (i === 0 ? 1.8 : 1.0)));
+      book.bids[i].lots = capLimitLots(Math.max(base * 3, Math.round(book.bids[i].lots * (i === 0 ? 1.8 : 1.0))));
       book.bids[i].freq = Math.max(12, Math.round(book.bids[i].freq));
 
       book.asks[i].price = stock.ara;
@@ -118,7 +127,7 @@ function normalizeBookLimits(book, stock, levels = 7) {
 // Mengembalikan sinyal tekanan order (-1 s/d +1) yang bisa ikut memicu arah pergerakan harga.
 function pulseOrderBook(book, stock, eventMod) {
   const levels = book.bids.length || 7;
-  const base = tierBaseLot(stock.tier);
+  const base = getDisplayBaseLot(stock);
   const bias = ((eventMod && eventMod.driftAdd) || 0) * 35 + ((eventMod && eventMod.foreignBias) || 0) * 0.14;
   const clampedBias = Math.max(-0.28, Math.min(0.28, bias));
 
@@ -293,7 +302,7 @@ function sweepOrderBook(book, stock, side, requestedLots, limitPrice = null, mut
     };
   }
 
-  const base = tierBaseLot(stock.tier);
+  const base = getDisplayBaseLot(stock);
   const startPrice = stock.price;
   let remaining = lotCount;
   let filledLots = 0;
@@ -484,7 +493,7 @@ function sweepOrderBook(book, stock, side, requestedLots, limitPrice = null, mut
 // Bangun distribusi lot PENUH dari batas ARB hingga ARA (seluruh rentang fraksi harga BEI)
 function buildFullPriceLadder(book, stock, openOrders = []) {
   const { CONFIG, getTickSize } = window.IHSG;
-  const base = tierBaseLot(stock.tier);
+  const base = getDisplayBaseLot(stock);
   const myBids = {};
   const myAsks = {};
   for (const o of openOrders || []) {

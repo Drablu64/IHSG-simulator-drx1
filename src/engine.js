@@ -167,6 +167,7 @@
           lastProcessedFiscalYear: null,
           interimDividend: Math.random() < 0.2,
         };
+        this._ensureOwnershipData(this.stocks[def.ticker]);
         this.baseMarketCap += def.price * def.sharesOutstanding;
       }
 
@@ -456,6 +457,7 @@
         intradayCandles: [],
         dailyCandles: [],
       };
+      this._ensureOwnershipData(stock);
       const indexBefore = this.computeIndexValue();
       this.stocks[ticker] = stock;
       this.stockOrder.push(ticker);
@@ -570,6 +572,118 @@
       if (stock.price >= stock.ara) stock.limitStatus = 'ARA';
       else if (stock.price <= stock.arb) stock.limitStatus = 'ARB';
       else stock.limitStatus = 'normal';
+    }
+
+    _ensureOwnershipData(stock) {
+      if (!stock || stock.sharesOutstanding <= 0) return;
+      if (stock.freeFloatPct !== undefined && Array.isArray(stock.majorShareholders)) {
+        stock.freeFloatShares = Math.round(stock.sharesOutstanding * stock.freeFloatPct / 100);
+        stock.freeFloatLots = Math.floor(stock.freeFloatShares / CONFIG.LOT_SIZE);
+        return;
+      }
+
+      const rng = seededRandom(hashText(`ownership-${stock.companyId || stock.ticker}`));
+      const ranges = {
+        bluechip: [25, 65],
+        midcap: [20, 55],
+        smallcap: [10, 40],
+        penny: [CONFIG.BEI_FREE_FLOAT_MIN_PCT, 30],
+      };
+      const range = ranges[stock.tier] || ranges.penny;
+      const pct = range[0] + rng() * (range[1] - range[0]);
+      stock.freeFloatPct = Math.max(
+        CONFIG.BEI_FREE_FLOAT_MIN_PCT,
+        Math.round(pct * 10) / 10
+      );
+
+      let concentratedPct = Math.round((100 - stock.freeFloatPct) * 10) / 10;
+      const names = [
+        'Pemegang Pengendali',
+        'Pihak Terkait & Manajemen',
+        'Investor Strategis',
+        'Investor Institusi',
+        'Pemegang Saham Mayoritas',
+      ];
+      const holders = [];
+      let holderIndex = 0;
+      while (concentratedPct >= 5 && holders.length < 5) {
+        const amount = holders.length === 4
+          ? concentratedPct
+          : Math.min(concentratedPct, Math.round((5 + rng() * Math.min(25, concentratedPct - 5)) * 10) / 10);
+        if (amount < 5) break;
+        concentratedPct = Math.round((concentratedPct - amount) * 10) / 10;
+        const pctHeld = amount;
+        holders.push({
+          name: names[holderIndex++],
+          pct: pctHeld,
+          shares: Math.round(stock.sharesOutstanding * pctHeld / 100),
+          type: holderIndex === 1 ? 'Pengendali' : 'Mayoritas',
+        });
+      }
+
+      stock.majorShareholders = holders.filter((holder) => holder.pct >= 5);
+      stock.freeFloatShares = Math.round(stock.sharesOutstanding * stock.freeFloatPct / 100);
+      stock.freeFloatLots = Math.floor(stock.freeFloatShares / CONFIG.LOT_SIZE);
+      stock.dailyTurnoverPct = stock.tier === 'bluechip'
+        ? 0.008 + rng() * 0.012
+        : stock.tier === 'midcap'
+          ? 0.012 + rng() * 0.022
+          : stock.tier === 'smallcap'
+            ? 0.018 + rng() * 0.055
+            : 0.025 + rng() * 0.10;
+    }
+
+    _evolveDailyOwnership() {
+      for (const ticker of this.stockOrder) {
+        const stock = this.stocks[ticker];
+        if (!stock) continue;
+        this._ensureOwnershipData(stock);
+        if (Math.random() >= 0.04) continue;
+
+        const holders = stock.majorShareholders || [];
+        const names = ['Pemegang Pengendali', 'Investor Strategis', 'Investor Institusi'];
+        const isAcquisition = Math.random() < 0.35;
+
+        if (isAcquisition) {
+          const holder = {
+            name: names[Math.floor(Math.random() * names.length)],
+            pct: Math.round((5 + Math.random() * 4) * 10) / 10,
+            type: 'Akuisisi',
+          };
+          const oldIndex = holders.findIndex((item) => item.name === holder.name);
+          if (oldIndex >= 0) {
+            holders[oldIndex].pct = Math.round((holders[oldIndex].pct + holder.pct * 0.35) * 10) / 10;
+            holders[oldIndex].type = 'Mayoritas';
+          } else {
+            holders.push(holder);
+          }
+        } else if (holders.length > 0) {
+          const holder = holders[Math.floor(Math.random() * holders.length)];
+          const direction = Math.random() < 0.5 ? -1 : 1;
+          holder.pct = Math.round((holder.pct + direction * (0.1 + Math.random() * 0.8)) * 10) / 10;
+          holder.type = 'Mayoritas';
+        }
+
+        let concentratedPct = Math.round(holders.reduce((sum, holder) => sum + holder.pct, 0) * 10) / 10;
+        const valid = holders.filter((holder) => holder.pct >= 5);
+        concentratedPct = Math.round(valid.reduce((sum, holder) => sum + holder.pct, 0) * 10) / 10;
+        if (concentratedPct > 92.5) {
+          const scale = 92.5 / concentratedPct;
+          valid.forEach((holder) => {
+            holder.pct = Math.max(5, Math.round(holder.pct * scale * 10) / 10);
+          });
+          concentratedPct = Math.round(valid.reduce((sum, holder) => sum + holder.pct, 0) * 10) / 10;
+        }
+        stock.majorShareholders = valid.map((holder) => ({
+          ...holder,
+          pct: holder.pct,
+          shares: Math.round(stock.sharesOutstanding * holder.pct / 100),
+        }));
+        stock.freeFloatPct = Math.round((100 - concentratedPct) * 10) / 10;
+        stock.freeFloatPct = Math.max(CONFIG.BEI_FREE_FLOAT_MIN_PCT, stock.freeFloatPct);
+        stock.freeFloatShares = Math.round(stock.sharesOutstanding * stock.freeFloatPct / 100);
+        stock.freeFloatLots = Math.floor(stock.freeFloatShares / CONFIG.LOT_SIZE);
+      }
     }
 
     getTotalMarketCap() {
@@ -907,6 +1021,13 @@
 
       for (const ticker of this.stockOrder) {
         const s = this.stocks[ticker];
+        // Saat limit terpicu, harga harus tetap terkunci sampai hari berikutnya.
+        // Jangan membiarkan transaksi sintetis menyapu sisi berlawanan dan mengubah
+        // status ARA/ARB menjadi normal di tick berikutnya.
+        if (s.limitStatus === 'ARA' || s.limitStatus === 'ARB') {
+          continue;
+        }
+        this._ensureOwnershipData(s);
         const mod = getEventModifiersForStock(this.activeEvents, s);
         const pressureBook = this.orderBooks[ticker];
         const bookPressure = pressureBook ? (pressureBook.lastPulse || 0) : 0;
@@ -936,10 +1057,17 @@
         const rawReturn = driftTotal + marketPulse + shock;
 
         // Generated market activity is executed against the same book used by player orders.
-        const baseLot = s.tier === 'bluechip' ? 520 : s.tier === 'midcap' ? 280 : s.tier === 'smallcap' ? 160 : 110;
+        const freeFloatLots = Math.max(1, s.freeFloatLots || 1);
+        const dailyTurnoverPct = s.dailyTurnoverPct || (s.tier === 'penny' ? 0.05 : 0.02);
+        const targetDailyLots = Math.max(100, freeFloatLots * dailyTurnoverPct);
+        const baseLot = Math.max(1, Math.round(targetDailyLots / 360));
         const stockBurst = Math.random() < 0.10 ? (1.8 + Math.random() * 2.8) : (0.25 + Math.exp(gaussianRandom() * 0.55) * 0.65);
         const marketVolSurge = Math.min(6.0, marketVolRegime * (1 + Math.abs(rawReturn) * 380) * mod.volMult * macro.volMult * stockBurst);
-        const requestedLots = Math.max(5, Math.round(baseLot * dtFraction * marketVolSurge));
+        const remainingFreeFloatLots = Math.max(0, freeFloatLots - s.volume);
+        const requestedLots = Math.min(
+          remainingFreeFloatLots,
+          Math.max(1, Math.round(baseLot * dtFraction * marketVolSurge))
+        );
         const marketSide = s.limitStatus === 'ARA'
           ? 'sell'
           : (s.limitStatus === 'ARB' ? 'buy' : (rawReturn >= 0 ? 'buy' : 'sell'));
@@ -1430,6 +1558,7 @@
       this.bandarEventsToday = 0;
       this.nextEventCountdown = 14 + Math.floor(Math.random() * 12);
       this.dayStartNetWorth = this.getNetWorth();
+      this._evolveDailyOwnership();
 
       for (const ticker of this.stockOrder) {
         const s = this.stocks[ticker];
@@ -2123,6 +2252,7 @@
           s.lateReportStreak = Number(s.lateReportStreak) || 0;
           s.missingReportStreak = Number(s.missingReportStreak) || 0;
           s.lastProcessedFiscalYear = Number.isFinite(s.lastProcessedFiscalYear) ? s.lastProcessedFiscalYear : null;
+          this._ensureOwnershipData(s);
           s.dailyCandles = this._expandCandles(s.dailyCandles, true);
           s.intradayCandles = this._expandCandles(s.intradayCandles, false);
         }

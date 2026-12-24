@@ -5,6 +5,7 @@ window.IHSG = window.IHSG || {};
 const CONFIG = {
   STARTING_CASH: 1_000_000_000, // Modal awal Rp 1.000.000.000 (1 Milyar)
   LOT_SIZE: 100, // 1 lot = 100 lembar saham (standar BEI)
+  BEI_FREE_FLOAT_MIN_PCT: 7.5, // Minimum free float saham publik dalam simulasi
   BUY_FEE_RATE: 0.0015, // Fee beli sekuritas 0.15%
   SELL_FEE_RATE: 0.0025, // Fee jual sekuritas 0.25% (termasuk pajak final 0.1%)
   BASE_INDEX: 5247.0, // Nilai dasar indeks komposit IHSG
