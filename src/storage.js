@@ -7,6 +7,94 @@ const SAVE_SCHEMA_VERSION = 3;
 const AUTO_SAVE_KEY = 'ihsg75_player_autosave';
 const SLOT_PREFIX = 'ihsg75_player_slot_';
 const LEGACY_KEYS = ['ihsg_game_sim_v3', 'ihsg_game_sim_v2', 'ihsg_game_sim_v1'];
+const HISTORY_DB_NAME = 'ihsg75_simulator_history';
+const HISTORY_DB_VERSION = 1;
+let historyDbPromise = null;
+
+function openHistoryDb() {
+  if (!window.indexedDB) return Promise.reject(new Error('IndexedDB tidak tersedia di browser ini.'));
+  if (!historyDbPromise) {
+    historyDbPromise = new Promise((resolve, reject) => {
+      const request = window.indexedDB.open(HISTORY_DB_NAME, HISTORY_DB_VERSION);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains('snapshots')) {
+          db.createObjectStore('snapshots', { keyPath: 'key' });
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error('Gagal membuka IndexedDB.'));
+      request.onblocked = () => reject(new Error('Penyimpanan IndexedDB sedang diblokir tab lain.'));
+    });
+  }
+  return historyDbPromise;
+}
+
+async function readHistoryRecord(key) {
+  const db = await openHistoryDb();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('snapshots', 'readonly');
+    const request = transaction.objectStore('snapshots').get(key);
+    request.onsuccess = () => resolve(request.result || null);
+    request.onerror = () => reject(request.error || new Error('Gagal membaca histori dari IndexedDB.'));
+    transaction.onabort = () => reject(transaction.error || new Error('Pembacaan histori dibatalkan.'));
+  });
+}
+
+async function writeHistoryRecord(key, envelope) {
+  const db = await openHistoryDb();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('snapshots', 'readwrite');
+    transaction.objectStore('snapshots').put({ key, envelope });
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error || new Error('Gagal menyimpan histori ke IndexedDB.'));
+    transaction.onabort = () => reject(transaction.error || new Error('Penyimpanan histori dibatalkan.'));
+  });
+}
+
+async function deleteHistoryRecord(key) {
+  const db = await openHistoryDb();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('snapshots', 'readwrite');
+    transaction.objectStore('snapshots').delete(key);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error || new Error('Gagal menghapus histori dari IndexedDB.'));
+    transaction.onabort = () => reject(transaction.error || new Error('Penghapusan histori dibatalkan.'));
+  });
+}
+
+function compactCandles(candles, limit, daily) {
+  return (Array.isArray(candles) ? candles.slice(-limit) : []).map((c) => {
+    if (Array.isArray(c)) return c;
+    return [daily ? c.dateISO : c.label, c.open, c.high, c.low, c.close, c.volume];
+  });
+}
+
+function buildLocalFallback(engineData) {
+  if (!engineData || !engineData.stocks || !engineData.index) return engineData;
+  const stocks = {};
+  for (const [ticker, stock] of Object.entries(engineData.stocks)) {
+    stocks[ticker] = {
+      ...stock,
+      dailyCandles: compactCandles(stock.dailyCandles, 30, true),
+      intradayCandles: compactCandles(stock.intradayCandles, 8, false),
+    };
+  }
+  return {
+    ...engineData,
+    stocks,
+    index: {
+      ...engineData.index,
+      dailyCandles: compactCandles(engineData.index.dailyCandles, 120, true),
+      intradayCandles: compactCandles(engineData.index.intradayCandles, 12, false),
+    },
+    compactCandles: true,
+  };
+}
+
+function notifyStorageError(message) {
+  window.dispatchEvent(new CustomEvent('ihsg-storage-error', { detail: { message } }));
+}
 
 function buildEnvelope(engineData, label = 'Auto Save') {
   return {
@@ -57,16 +145,6 @@ function unwrapEnvelope(parsed) {
   return null;
 }
 
-function saveAuto(engineData) {
-  try {
-    const env = buildEnvelope(engineData, 'Auto Save');
-    localStorage.setItem(AUTO_SAVE_KEY, JSON.stringify(env));
-    return { ok: true, savedAt: env.savedAt };
-  } catch (err) {
-    return { ok: false, error: err && err.message ? err.message : 'Gagal menyimpan auto-save.' };
-  }
-}
-
 function loadAuto() {
   try {
     let raw = localStorage.getItem(AUTO_SAVE_KEY);
@@ -87,25 +165,35 @@ function loadAuto() {
   }
 }
 
-function clearAuto() {
+async function clearAuto() {
   try {
     localStorage.removeItem(AUTO_SAVE_KEY);
     for (const oldKey of LEGACY_KEYS) {
       localStorage.removeItem(oldKey);
     }
   } catch {
-    // abaikan
+    notifyStorageError('Gagal menghapus auto-save localStorage.');
   }
+  await deleteHistoryRecord('auto');
 }
 
-function saveSlot(slotNum, engineData, label) {
+async function saveSlot(slotNum, engineData, label) {
+  const key = `${SLOT_PREFIX}${slotNum}`;
+  const env = buildEnvelope(engineData, label || `Slot ${slotNum}`);
+  let localError = null;
   try {
-    const key = `${SLOT_PREFIX}${slotNum}`;
-    const env = buildEnvelope(engineData, label || `Slot ${slotNum}`);
-    localStorage.setItem(key, JSON.stringify(env));
+    localStorage.setItem(key, JSON.stringify(buildEnvelope(buildLocalFallback(engineData), env.label)));
+  } catch (err) {
+    localError = err;
+  }
+  try {
+    await writeHistoryRecord(`slot_${slotNum}`, env);
+    if (localError) notifyStorageError(`Slot ${slotNum} tersimpan di IndexedDB, tetapi metadata localStorage gagal: ${localError.message}`);
     return { ok: true, meta: { slot: slotNum, savedAt: env.savedAt, label: env.label, summary: env.summary } };
   } catch (err) {
-    return { ok: false, error: err && err.message ? err.message : 'Gagal menyimpan ke slot.' };
+    const message = err && err.message ? err.message : 'Gagal menyimpan slot.';
+    notifyStorageError(localError ? `${message} Metadata localStorage juga gagal: ${localError.message}` : message);
+    return { ok: false, error: message };
   }
 }
 
@@ -119,11 +207,33 @@ function loadSlot(slotNum) {
   }
 }
 
-function deleteSlot(slotNum) {
+async function loadFullAuto() {
   try {
+    const record = await readHistoryRecord('auto');
+    return record && record.envelope ? record.envelope : loadAuto();
+  } catch (err) {
+    notifyStorageError(`Histori IndexedDB tidak dapat dibaca: ${err.message}`);
+    return loadAuto();
+  }
+}
+
+async function loadFullSlot(slotNum) {
+  try {
+    const record = await readHistoryRecord(`slot_${slotNum}`);
+    return record && record.envelope ? record.envelope : loadSlot(slotNum);
+  } catch (err) {
+    notifyStorageError(`Histori Slot ${slotNum} tidak dapat dibaca: ${err.message}`);
+    return loadSlot(slotNum);
+  }
+}
+
+async function deleteSlot(slotNum) {
+  try {
+    await deleteHistoryRecord(`slot_${slotNum}`);
     localStorage.removeItem(`${SLOT_PREFIX}${slotNum}`);
     return true;
-  } catch {
+  } catch (err) {
+    notifyStorageError(err && err.message ? err.message : 'Gagal menghapus slot.');
     return false;
   }
 }
@@ -176,6 +286,27 @@ function exportToFile(engineData, suggestedLabel = 'manual') {
   return { ok: true, filename, savedAt: env.savedAt };
 }
 
+async function saveAuto(engineData) {
+  const env = buildEnvelope(engineData, 'Auto Save');
+  const fallback = buildEnvelope(buildLocalFallback(engineData), 'Auto Save');
+  let localError = null;
+  try {
+    localStorage.setItem(AUTO_SAVE_KEY, JSON.stringify(fallback));
+  } catch (err) {
+    localError = err;
+  }
+  try {
+    await writeHistoryRecord('auto', env);
+    if (localError) notifyStorageError(`Histori tersimpan di IndexedDB, tetapi fallback localStorage gagal: ${localError.message}`);
+    return { ok: true, savedAt: env.savedAt };
+  } catch (err) {
+    const message = err && err.message ? err.message : 'Gagal menyimpan auto-save.';
+    const detail = localError ? `${message} localStorage juga gagal: ${localError.message}` : message;
+    notifyStorageError(detail);
+    return { ok: false, error: message };
+  }
+}
+
 function importFromFile(file) {
   return new Promise((resolve) => {
     if (!file) {
@@ -206,9 +337,11 @@ window.IHSG.SaveStorage = {
   AUTO_SAVE_KEY,
   saveAuto,
   loadAuto,
+  loadFullAuto,
   clearAuto,
   saveSlot,
   loadSlot,
+  loadFullSlot,
   deleteSlot,
   listSlots,
   getAutoMeta,

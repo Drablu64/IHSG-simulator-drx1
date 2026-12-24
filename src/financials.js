@@ -18,29 +18,58 @@ function seededRand(seedObj) {
   return seedObj.s / 4294967296;
 }
 
+function stableSeed(str) {
+  return hashTicker(str) || 1;
+}
+
+function weekdayDate(year, month, day) {
+  const date = new Date(Date.UTC(year, month - 1, day));
+  while (date.getUTCDay() === 0 || date.getUTCDay() === 6) {
+    date.setUTCDate(date.getUTCDate() + 1);
+  }
+  return date.toISOString().slice(0, 10);
+}
+
+function getDividendEvents(stock, dateISO) {
+  if (!stock || stock.dividendPerShare <= 0 || !dateISO) return [];
+  const year = Number(dateISO.slice(0, 4));
+  const seedObj = { s: stableSeed(`${stock.companyId || stock.ticker}_dividend_${year}`) };
+  const r = () => seededRand(seedObj);
+  const interim = typeof stock.interimDividend === 'boolean'
+    ? stock.interimDividend
+    : r() < 0.2;
+  const month = 3 + Math.floor(r() * 6);
+  const day = 1 + Math.floor(r() * 26);
+  const events = [{
+    dateISO: weekdayDate(year, month, day),
+    perShare: interim ? stock.dividendPerShare * 0.6 : stock.dividendPerShare,
+    type: interim ? 'TAHUNAN' : 'TAHUNAN',
+  }];
+  if (interim) {
+    const interimMonth = Math.min(11, month + 3 + Math.floor(r() * 3));
+    events.push({
+      dateISO: weekdayDate(year, interimMonth, day),
+      perShare: stock.dividendPerShare * 0.4,
+      type: 'INTERIM',
+    });
+  }
+  return events.filter((event) => event.dateISO >= `${year}-01-01` && event.dateISO <= `${year}-12-31`);
+}
+
 // Bangun data laporan keuangan untuk 1 saham pada tahun buku tertentu
 function buildAnnualReport(stock, fiscalYear) {
-  const seedObj = { s: hashTicker(`${stock.ticker}_${fiscalYear}`) };
+  const seedObj = { s: stableSeed(`${stock.companyId || stock.ticker}_${fiscalYear}`) };
   const r = () => seededRand(seedObj);
 
   const mcap = Math.max(1_000_000_000, stock.price * stock.sharesOutstanding);
 
-  // Peluang status kepatuhan rilis lapkeu per tier:
-  // Blue Chip hampir selalu Audited tepat waktu; Penny/bermasalah sering Terlambat atau Tidak Rilis!
-  const roll = r();
+  const complianceRoll = hashTicker(`${stock.companyId || stock.ticker}_compliance`) / 4294967296;
   let status;
-  if (stock.tier === 'bluechip') {
-    status = roll < 0.88 ? 'AUDITED' : 'UNAUDITED';
-  } else if (stock.tier === 'midcap') {
-    status = roll < 0.68 ? 'AUDITED' : (roll < 0.90 ? 'UNAUDITED' : 'TERLAMBAT');
-  } else if (stock.tier === 'smallcap') {
-    status = roll < 0.42 ? 'AUDITED' : (roll < 0.72 ? 'UNAUDITED' : (roll < 0.92 ? 'TERLAMBAT' : 'TIDAK RILIS'));
-  } else {
-    // penny
-    status = roll < 0.22 ? 'AUDITED' : (roll < 0.50 ? 'UNAUDITED' : (roll < 0.78 ? 'TERLAMBAT' : 'TIDAK RILIS'));
-  }
+  if (complianceRoll < 0.002) status = 'TIDAK RILIS';
+  else if (complianceRoll < 0.032) status = 'TERLAMBAT';
+  else status = r() < 0.12 ? 'UNAUDITED' : 'AUDITED';
 
-  // Tanggal rilis di tahun kalender berikutnya (Jan - Jun, atau telat Jul - Nov)
+  // Tanggal rilis di tahun kalender berikutnya; laporan terlambat terbit pada Mei-Oktober.
   const releaseYear = fiscalYear + 1;
   let month;
   let day;
@@ -118,7 +147,7 @@ function buildAnnualReport(stock, fiscalYear) {
   const eps = netIncome / shares;
   const bvps = equity / shares;
   const dividendTotal = (!isLoss && stock.dividendPerShare > 0)
-    ? Math.round(stock.dividendPerShare * shares * 4)
+    ? Math.round(stock.dividendPerShare * shares)
     : 0;
 
   return {
@@ -149,7 +178,7 @@ function computeLiveRatios(stock, report) {
   }
   const pbv = report.bvps > 0 ? stock.price / report.bvps : null;
   const pe = report.eps > 0 ? stock.price / report.eps : null;
-  const annualDivPerShare = stock.dividendPerShare > 0 ? stock.dividendPerShare * 4 : 0;
+  const annualDivPerShare = stock.dividendPerShare > 0 ? stock.dividendPerShare : 0;
   const divYield = stock.price > 0 ? (annualDivPerShare / stock.price) * 100 : 0;
   return {
     pe,
@@ -164,13 +193,13 @@ function computeLiveRatios(stock, report) {
 // Dapatkan laporan terbaru yang sudah rilis per tanggal bursa saat ini
 function getLatestReleasedReport(stock, currentDateISO) {
   const curYear = Number((currentDateISO || '2000-01-03').slice(0, 4));
-  // Cek tahun buku sebelumnya (misal saat tahun 2000, lapkeu 1999 rilis di 2000, 1998 sudah rilis di 1999)
-  const latest = buildAnnualReport(stock, curYear - 1);
+  const saved = Array.isArray(stock.financialReports) ? stock.financialReports : [];
+  const reportFor = (year) => saved.find((report) => report.fiscalYear === year) || buildAnnualReport(stock, year);
+  const latest = reportFor(curYear - 1);
   if (latest.status !== 'TIDAK RILIS' && currentDateISO >= latest.releaseDateISO) {
     return { report: latest, upcoming: null };
   }
-  // Jika belum waktunya rilis atau tidak rilis, tampilkan status terbaru + laporan tahun sebelumnya sebagai arsip
-  const prev = buildAnnualReport(stock, curYear - 2);
+  const prev = reportFor(curYear - 2);
   return { report: prev, upcoming: latest };
 }
 
@@ -178,5 +207,6 @@ window.IHSG.Financials = {
   buildAnnualReport,
   computeLiveRatios,
   getLatestReleasedReport,
+  getDividendEvents,
 };
 })();

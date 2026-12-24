@@ -10,6 +10,7 @@ const CONFIG = {
   BASE_INDEX: 5247.0, // Nilai dasar indeks komposit IHSG
   BASE_MARKET_CAP_TARGET: 9_166_000_000_000_000, // Target kapitalisasi pasar dasar Rp 9.166 T
   TOTAL_STOCKS_TARGET: 900,
+  MAX_STOCK_CODES: 456_976,
   PRE_OPEN_TICKS: 15, // Pre-Opening: 08:45 - 09:00 (15 menit bursa / 15 detik simulasi)
   PRE_CLOSE_TICKS: 15, // Pre-Closing: 16:00 - 16:15 (15 menit bursa / 15 detik simulasi)
   SESSION_DURATION_SEC: 180, // 3 menit simulasi per sesi perdagangan

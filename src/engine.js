@@ -9,6 +9,7 @@
     getAraArbLimits,
     addTradingDays,
     formatCandleDate,
+    formatIDR,
     tickToMarketClock,
     tickToDetailedClock,
     generateRandomEvent,
@@ -19,6 +20,7 @@
     pickNextMacroState,
     OrderBook,
     SaveStorage,
+    Financials,
   } = window.IHSG;
 
   function gaussianRandom() {
@@ -29,17 +31,66 @@
     return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
   }
 
-  function isDividendDay(stock, day) {
-    if (!stock.dividendCycleDays || stock.dividendPerShare <= 0) return false;
-    return day > 0 && ((day - stock.dividendOffsetDays) % stock.dividendCycleDays === 0);
+  function isDividendDay(stock, day, currentDateISO) {
+    if (!currentDateISO || !Financials) return false;
+    return Financials.getDividendEvents(stock, currentDateISO)
+      .some((event) => event.dateISO === currentDateISO);
   }
 
-  function getNextDividendDay(stock, currentDay) {
-    if (!stock.dividendCycleDays || stock.dividendPerShare <= 0) return null;
-    for (let d = currentDay; d <= currentDay + stock.dividendCycleDays + 1; d++) {
-      if (isDividendDay(stock, d)) return d;
+  function getNextDividendEvent(stock, currentDateISO) {
+    if (!stock.dividendPerShare || !currentDateISO || !Financials) return null;
+    const year = Number(currentDateISO.slice(0, 4));
+    for (const candidateYear of [year, year + 1]) {
+      const next = Financials.getDividendEvents(stock, `${candidateYear}-01-01`)
+        .filter((event) => event.dateISO >= currentDateISO)
+        .sort((a, b) => a.dateISO.localeCompare(b.dateISO))[0];
+      if (next) return next;
     }
     return null;
+  }
+
+  function getNextDividendDay(stock, currentDay, currentDateISO) {
+    const event = getNextDividendEvent(stock, currentDateISO);
+    return event ? event.dateISO : null;
+  }
+  function hashText(text) {
+    let hash = 2166136261;
+    for (let i = 0; i < text.length; i++) {
+      hash ^= text.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return hash >>> 0;
+  }
+
+  function seededRandom(seed) {
+    let value = seed >>> 0;
+    return () => {
+      value = (value * 1664525 + 1013904223) >>> 0;
+      return value / 4294967296;
+    };
+  }
+
+  function tickerFromIndex(index) {
+    let value = index;
+    let ticker = '';
+    for (let i = 0; i < 4; i++) {
+      ticker = String.fromCharCode(65 + (value % 26)) + ticker;
+      value = Math.floor(value / 26);
+    }
+    return ticker;
+  }
+
+  function tradingDatesForYear(year, afterDate = '') {
+    const dates = [];
+    const date = new Date(Date.UTC(year, 0, 1));
+    while (date.getUTCFullYear() === year) {
+      if (date.getUTCDay() !== 0 && date.getUTCDay() !== 6) {
+        const iso = date.toISOString().slice(0, 10);
+        if (iso > afterDate) dates.push(iso);
+      }
+      date.setUTCDate(date.getUTCDate() + 1);
+    }
+    return dates;
   }
 
   class MarketEngine {
@@ -49,7 +100,7 @@
 
     reset() {
       this.day = 1;
-      this.currentDate = CONFIG.START_DATE_ISO; // Senin, 3 Januari 2000
+      this.currentDate = CONFIG.START_DATE_ISO;
       this.sessionNumber = 1; // 1 = Sesi I (09:00-12:00), 2 = Sesi II (13:30-16:00)
       this.marketPhase = 'preopen'; // 'preopen' (08:45-09:00) | 'regular' | 'preclose' (16:00-16:15)
       this.phaseTick = 0;
@@ -108,6 +159,13 @@
           volume: 0, // dalam lot
           intradayCandles: [],
           dailyCandles: [],
+          companyId: def.ticker,
+          listedDateISO: CONFIG.START_DATE_ISO,
+          financialReports: [],
+          lateReportStreak: 0,
+          missingReportStreak: 0,
+          lastProcessedFiscalYear: null,
+          interimDividend: Math.random() < 0.2,
         };
         this.baseMarketCap += def.price * def.sharesOutstanding;
       }
@@ -139,12 +197,15 @@
       this.orderBooks = {};
       for (let i = 0; i < Math.min(8, this.stockOrder.length); i++) {
         const t = this.stockOrder[i];
-        this.orderBooks[t] = OrderBook.createOrderBook(this.stocks[t], 6);
+        this.orderBooks[t] = OrderBook.createOrderBook(this.stocks[t], 7);
       }
       this.tradeHistory = [];
       this.runningTrades = []; // Running trade seluruh pasar (IHSG)
       this.stockTrades = {}; // Running trade per saham { ticker: [...] }
       this.dividendHistory = [];
+      this.corporateActionHistory = [];
+      this.ipoSchedules = {};
+      this.nextListingId = INITIAL_STOCKS.length + 1;
       this.lastDaySummary = null;
       this.dayStartNetWorth = this.getNetWorth();
 
@@ -173,8 +234,9 @@
 
       // Faktor pasar harian agar pergerakan historis 75 saham terasa realistis
       const marketDaily = [];
+      const macroDrift = getMacroState(this.macroState).marketDrift;
       for (let i = 0; i < warmupDays; i++) {
-        marketDaily.push(0.00025 + gaussianRandom() * 0.0085);
+        marketDaily.push(macroDrift + gaussianRandom() * 0.0085);
       }
 
       const paths = {};
@@ -183,7 +245,8 @@
         const raw = [1.0];
         const idioVol = s.volatility * 1.45;
         for (let i = 1; i <= warmupDays; i++) {
-          const ret = marketDaily[i - 1] * (s.tier === 'bluechip' ? 1.05 : 0.75) + gaussianRandom() * idioVol;
+          const ret = marketDaily[i - 1] * (s.tier === 'bluechip' ? 1.05 : 0.75)
+            + (s.drift * 0.032) + 0.0000035 + gaussianRandom() * idioVol;
           raw.push(Math.max(0.25, raw[i - 1] * (1 + ret)));
         }
         const scale = startPrices[ticker] / raw[warmupDays];
@@ -225,6 +288,19 @@
         const h = Math.max(o, c, toIdx(idxHigh));
         const l = Math.min(o, c, toIdx(idxLow));
         this.index.dailyCandles.push({ dateISO, label, open: o, high: h, low: l, close: c, volume: totalVol });
+      }
+      this._pruneDailyHistory();
+    }
+
+    _pruneDailyHistory() {
+      const maxDays = CONFIG.WARMUP_TRADING_DAYS || 252;
+      for (const stock of Object.values(this.stocks)) {
+        if (stock.dailyCandles.length > maxDays) {
+          stock.dailyCandles.splice(0, stock.dailyCandles.length - maxDays);
+        }
+      }
+      if (this.index.dailyCandles.length > maxDays) {
+        this.index.dailyCandles.splice(0, this.index.dailyCandles.length - maxDays);
       }
     }
 
@@ -280,6 +356,214 @@
         const archivedDay = evt.archivedOnDay ?? evt.dayCreated ?? this.day;
         return (this.day - archivedDay) <= retention;
       });
+    }
+
+    _getIpoSchedule(year) {
+      if (!this.ipoSchedules[year]) {
+        const rng = seededRandom(hashText(`ipo-${year}`));
+        const count = 20 + Math.floor(rng() * 41);
+        const dates = tradingDatesForYear(year, year === Number(CONFIG.START_DATE_ISO.slice(0, 4)) ? CONFIG.START_DATE_ISO : '');
+        this.ipoSchedules[year] = Array.from({ length: count }, () => dates[Math.floor(rng() * dates.length)]).sort();
+      }
+      return this.ipoSchedules[year];
+    }
+
+    _allocateTicker() {
+      const active = new Set(this.stockOrder);
+      const capacity = CONFIG.MAX_STOCK_CODES || (26 ** 4);
+      let index = Math.floor(Math.random() * capacity);
+      for (let checked = 0; checked < capacity; checked++) {
+        const ticker = tickerFromIndex(index);
+        if (!active.has(ticker)) return ticker;
+        index = (index + 1) % capacity;
+      }
+      return null;
+    }
+
+    _recordCorporateNews(ticker, title, desc, positive, clock = '09:00') {
+      const event = {
+        id: `corp-${this.day}-${ticker}-${this.corporateActionHistory.length}`,
+        type: 'BERITA',
+        scope: ticker ? 'stock' : 'market',
+        target: ticker || 'IHSG',
+        title,
+        desc,
+        sentiment: positive ? 'bullish' : 'bearish',
+        impactPct: positive ? 1.2 : -1.2,
+        driftBias: positive ? 0.00006 : -0.00006,
+        volMult: 1.08,
+        foreignBias: positive ? 0.04 : -0.04,
+        remainingTicks: CONFIG.TICKS_PER_DAY,
+        dayCreated: this.day,
+        dateISO: this.currentDate,
+        clock,
+        isLongTerm: false,
+      };
+      this.activeEvents.unshift(event);
+      this.corporateActionHistory.unshift({ ...event, eventType: 'CORPORATE_ACTION' });
+      if (this.corporateActionHistory.length > 200) this.corporateActionHistory.length = 200;
+      return event;
+    }
+
+    _createIpo(dateISO) {
+      if (this.stockOrder.length >= (CONFIG.MAX_STOCK_CODES || (26 ** 4))) return null;
+      const ticker = this._allocateTicker();
+      if (!ticker) return null;
+
+      const listingId = this.nextListingId++;
+      const rng = seededRandom(hashText(`issuer-${listingId}-${dateISO}`));
+      const sectors = Object.keys(window.IHSG.SECTOR_COLORS || {});
+      const sector = sectors[Math.floor(rng() * sectors.length)] || 'Teknologi';
+      const tierRoll = rng();
+      const tier = tierRoll < 0.12 ? 'bluechip' : tierRoll < 0.42 ? 'midcap' : tierRoll < 0.78 ? 'smallcap' : 'penny';
+      const price = roundToTick(100 + Math.floor(rng() * 4900));
+      const sharesOutstanding = Math.round((100 + rng() * 900) * 1_000_000);
+      const limits = getAraArbLimits(price);
+      const stock = {
+        ticker,
+        companyId: `issuer-${listingId}`,
+        name: `PT ${ticker} ${sector} Tbk`,
+        sector,
+        tier,
+        color: window.IHSG.SECTOR_COLORS[sector] || '#38bdf8',
+        price,
+        sharesOutstanding,
+        volatility: tier === 'bluechip' ? 0.0018 : tier === 'midcap' ? 0.0028 : tier === 'smallcap' ? 0.0042 : 0.006,
+        drift: (rng() - 0.48) * 0.0004,
+        liquidityFactor: tier === 'bluechip' ? 0.065 : tier === 'midcap' ? 0.04 : tier === 'smallcap' ? 0.022 : 0.012,
+        dividendPerShare: rng() < 0.35 ? Math.round(price * (0.01 + rng() * 0.04)) : 0,
+        dividendCycleDays: 0,
+        dividendOffsetDays: 0,
+        interimDividend: rng() < 0.2,
+        listedDateISO: dateISO,
+        financialReports: [],
+        lateReportStreak: 0,
+        missingReportStreak: 0,
+        lastProcessedFiscalYear: null,
+        open: price,
+        high: price,
+        low: price,
+        prevClose: price,
+        ara: limits.ara,
+        arb: limits.arb,
+        araPct: limits.araPct,
+        arbPct: limits.arbPct,
+        limitStatus: 'normal',
+        foreignNet: 0,
+        domesticNet: 0,
+        tradeValue: 0,
+        volume: 0,
+        intradayCandles: [],
+        dailyCandles: [],
+      };
+      const indexBefore = this.computeIndexValue();
+      this.stocks[ticker] = stock;
+      this.stockOrder.push(ticker);
+      this.stockTrades[ticker] = [];
+      this.orderBooks[ticker] = OrderBook.createOrderBook(stock, 7);
+      this.baseMarketCap = this.getTotalMarketCap() * CONFIG.BASE_INDEX / Math.max(1, indexBefore);
+      this.index.value = indexBefore;
+      this.index.prevClose = indexBefore;
+      this.index.open = indexBefore;
+      this.index.high = indexBefore;
+      this.index.low = indexBefore;
+      this.displayIndexValue = indexBefore;
+      const evt = this._recordCorporateNews(ticker, `IPO ${ticker}`, `${stock.name} resmi melantai di bursa dengan harga perdana ${price}.`, true);
+      this.corporateActionHistory[0].dateISO = dateISO;
+      return evt;
+    }
+
+    _delistStock(ticker, reason) {
+      const stock = this.stocks[ticker];
+      if (!stock) return false;
+
+      for (const order of this.openOrders) {
+        if (order.ticker !== ticker || order.status !== 'OPEN') continue;
+        if (order.side === 'buy') this.cash += order.reservedCash || 0;
+        order.reservedCash = 0;
+        order.status = 'CANCELLED';
+      }
+      this.openOrders = this.openOrders.filter((order) => order.ticker !== ticker || order.status !== 'CANCELLED');
+
+      const position = this.portfolio[ticker];
+      if (position && position.lots > 0) {
+        const proceeds = Math.round(position.lots * CONFIG.LOT_SIZE * stock.price * 0.5);
+        this.cash += proceeds;
+        this.realizedPnL += proceeds - (position.lots * CONFIG.LOT_SIZE * position.avgBuyPrice);
+        delete this.portfolio[ticker];
+      }
+
+      const indexBefore = this.computeIndexValue();
+      this.stockOrder = this.stockOrder.filter((activeTicker) => activeTicker !== ticker);
+      delete this.stocks[ticker];
+      delete this.orderBooks[ticker];
+      delete this.stockTrades[ticker];
+      if (this.stockOrder.length) {
+        this.baseMarketCap = this.getTotalMarketCap() * CONFIG.BASE_INDEX / Math.max(1, indexBefore);
+        this.index.value = indexBefore;
+        this.index.prevClose = indexBefore;
+        this.displayIndexValue = indexBefore;
+      }
+      this.activeEvents = this.activeEvents.filter((event) => event.target !== ticker);
+      this._recordCorporateNews(ticker, `Delisting ${ticker}`, `${stock.name} dihapus dari pencatatan bursa. ${reason} Posisi diselesaikan sebesar 50% harga penutupan terakhir.`, false);
+      return true;
+    }
+
+    _processCorporateActions() {
+      const year = Number(this.currentDate.slice(0, 4));
+      const ipoDates = this._getIpoSchedule(year);
+      const scheduledIpos = ipoDates.filter((date) => date === this.currentDate).length;
+      for (let i = 0; i < scheduledIpos; i++) this._createIpo(this.currentDate);
+
+      const fiscalYear = year - 1;
+      for (const ticker of [...this.stockOrder]) {
+        const stock = this.stocks[ticker];
+        if (!stock) continue;
+        const dividendEvent = Financials.getDividendEvents(stock, this.currentDate)
+          .find((event) => event.dateISO === this.currentDate);
+        if (dividendEvent) {
+          this._recordCorporateNews(
+            ticker,
+            `${dividendEvent.type === 'INTERIM' ? 'Dividen interim' : 'Dividen tahunan'} ${ticker}`,
+            `${stock.name} mengumumkan pembayaran dividen ${formatIDR(dividendEvent.perShare)} per saham.`,
+            true,
+          );
+        }
+        if (Number((stock.listedDateISO || CONFIG.START_DATE_ISO).slice(0, 4)) > fiscalYear) continue;
+        if (stock.lastProcessedFiscalYear !== null && stock.lastProcessedFiscalYear >= fiscalYear) continue;
+
+        const report = Financials.buildAnnualReport(stock, fiscalYear);
+        if (this.currentDate < report.releaseDateISO) continue;
+        stock.financialReports = Array.isArray(stock.financialReports) ? stock.financialReports : [];
+        stock.financialReports.unshift(report);
+        stock.financialReports.length = Math.min(stock.financialReports.length, 12);
+        stock.lastProcessedFiscalYear = fiscalYear;
+
+        let delistReason = null;
+        if (report.status === 'TIDAK RILIS') {
+          stock.missingReportStreak = (stock.missingReportStreak || 0) + 1;
+          stock.lateReportStreak = 0;
+          if (stock.missingReportStreak >= 3) delistReason = 'Tidak menyampaikan laporan keuangan selama 3 tahun berturut-turut.';
+        } else if (report.status === 'TERLAMBAT') {
+          stock.lateReportStreak = (stock.lateReportStreak || 0) + 1;
+          stock.missingReportStreak = 0;
+          if (stock.lateReportStreak >= 7) delistReason = 'Terlambat menyampaikan laporan keuangan selama 7 tahun berturut-turut.';
+        } else {
+          stock.lateReportStreak = 0;
+          stock.missingReportStreak = 0;
+        }
+
+        const positive = report.status !== 'TIDAK RILIS' && (report.netIncome || 0) >= 0;
+        this._recordCorporateNews(
+          ticker,
+          `Laporan keuangan ${ticker} ${fiscalYear}`,
+          report.status === 'TIDAK RILIS'
+            ? `${stock.name} tidak menyampaikan laporan keuangan tahun buku ${fiscalYear}.`
+            : `${stock.name} merilis laporan ${report.status.toLowerCase()} tahun buku ${fiscalYear}.`,
+          positive,
+        );
+        if (delistReason) this._delistStock(ticker, delistReason);
+      }
     }
 
     _updateLimitStatus(stock) {
@@ -532,7 +816,7 @@
       for (const ticker of targets) {
         const s = this.stocks[ticker];
         if (!s) continue;
-        const book = this.orderBooks[ticker] || (this.orderBooks[ticker] = OrderBook.createOrderBook(s, 6));
+        const book = this.orderBooks[ticker] || (this.orderBooks[ticker] = OrderBook.createOrderBook(s, 7));
         const mod = getEventModifiersForStock(this.activeEvents, s);
         OrderBook.pulseOrderBook(book, s, mod);
       }
@@ -1046,15 +1330,18 @@
         close: this.index.value,
         volume: this.index.volume,
       });
+      this._pruneDailyHistory();
 
       // Hitung & bagikan dividen untuk hari penutupan ini
       const dividendsPaidToday = [];
       for (const ticker of this.stockOrder) {
         const s = this.stocks[ticker];
         const pos = this.portfolio[ticker];
-        if (isDividendDay(s, this.day) && pos && pos.lots > 0) {
+        const event = Financials.getDividendEvents(s, this.currentDate)
+          .find((item) => item.dateISO === this.currentDate);
+        if (event && pos && pos.lots > 0) {
           const shares = pos.lots * CONFIG.LOT_SIZE;
-          const grossAmount = shares * s.dividendPerShare;
+          const grossAmount = shares * event.perShare;
           this.cash += grossAmount;
           this.totalDividendsEarned += grossAmount;
           const record = {
@@ -1062,12 +1349,14 @@
             dateISO: this.currentDate,
             ticker: s.ticker,
             lots: pos.lots,
-            perShare: s.dividendPerShare,
-            perLot: s.dividendPerShare * CONFIG.LOT_SIZE,
+            perShare: event.perShare,
+            perLot: event.perShare * CONFIG.LOT_SIZE,
             totalAmount: grossAmount,
+            type: event.type,
           };
           dividendsPaidToday.push(record);
           this.dividendHistory.unshift(record);
+          this.corporateActionHistory.unshift({ ...record, eventType: 'DIVIDEN', name: s.name });
         }
       }
 
@@ -1158,7 +1447,7 @@
         s.tradeValue = 0;
         s.volume = 0;
         s.intradayCandles = [];
-        this.orderBooks[ticker] = OrderBook.createOrderBook(s, 6);
+        this.orderBooks[ticker] = OrderBook.createOrderBook(s, 7);
       }
 
       this.index.prevClose = this.index.value;
@@ -1171,6 +1460,7 @@
       this.index.volume = 0;
       this.index.intradayCandles = [];
 
+      this._processCorporateActions();
       this._startIntradayBucket(0);
       this._spawnEvent(true);
       this.sessionState = 'running';
@@ -1644,7 +1934,7 @@
       const s = this.stocks[ticker];
       if (!s) return null;
       if (!this.orderBooks[ticker]) {
-        this.orderBooks[ticker] = OrderBook.createOrderBook(s, 6);
+        this.orderBooks[ticker] = OrderBook.createOrderBook(s, 7);
       }
       return this.orderBooks[ticker];
     }
@@ -1720,26 +2010,18 @@
     }
 
     getSnapshot(options = {}) {
-      const isFull = Boolean(options.full);
-      // Untuk 900 saham: auto-save localStorage simpan 30 hari ringkas agar aman di bawah kuota 5MB
-      const maxDailyStock = isFull ? 120 : 30;
-      const maxDailyIndex = isFull ? 260 : 120;
-      const compactStocks = {};
+      const maxDaily = CONFIG.WARMUP_TRADING_DAYS || 252;
+      const stocks = {};
       for (const ticker of this.stockOrder) {
         const s = this.stocks[ticker];
-        const dailySlice = s.dailyCandles.slice(-maxDailyStock);
-        compactStocks[ticker] = {
+        stocks[ticker] = {
           ...s,
-          dailyCandles: isFull
-            ? dailySlice
-            : dailySlice.map((c) => [c.dateISO, c.open, c.high, c.low, c.close, c.volume]),
-          intradayCandles: isFull
-            ? s.intradayCandles.slice(-36)
-            : s.intradayCandles.slice(-8).map((c) => [c.label, c.open, c.high, c.low, c.close, c.volume]),
+          dailyCandles: (s.dailyCandles || []).slice(-maxDaily),
+          intradayCandles: (s.intradayCandles || []).slice(-CONFIG.TICKS_PER_DAY),
         };
       }
 
-      const idxDaily = this.index.dailyCandles.slice(-maxDailyIndex);
+      const indexDaily = (this.index.dailyCandles || []).slice(-maxDaily);
       return {
         day: this.day,
         currentDate: this.currentDate,
@@ -1760,25 +2042,24 @@
         archivedEvents: this.archivedEvents.slice(0, 60),
         bandarEventsToday: this.bandarEventsToday,
         baseMarketCap: this.baseMarketCap,
-        stocks: compactStocks,
-        stockOrder: this.stockOrder,
+        stocks,
+        stockOrder: this.stockOrder.slice(),
         index: {
           ...this.index,
-          dailyCandles: isFull
-            ? idxDaily
-            : idxDaily.map((c) => [c.dateISO, c.open, c.high, c.low, c.close, c.volume]),
-          intradayCandles: isFull
-            ? this.index.intradayCandles.slice(-40)
-            : this.index.intradayCandles.slice(-12).map((c) => [c.label, c.open, c.high, c.low, c.close, c.volume]),
+          dailyCandles: indexDaily,
+          intradayCandles: (this.index.intradayCandles || []).slice(-CONFIG.TICKS_PER_DAY),
         },
         portfolio: this.portfolio,
         openOrders: this.openOrders,
         orderSeq: this.orderSeq,
         tradeHistory: this.tradeHistory.slice(0, 100),
         dividendHistory: this.dividendHistory.slice(0, 100),
+        corporateActionHistory: this.corporateActionHistory.slice(0, 200),
+        ipoSchedules: this.ipoSchedules,
+        nextListingId: this.nextListingId,
         lastDaySummary: this.lastDaySummary,
         dayStartNetWorth: this.dayStartNetWorth,
-        compactCandles: !isFull,
+        compactCandles: false,
       };
     }
 
@@ -1797,7 +2078,11 @@
 
     applySnapshot(data) {
       if (!data || !data.stocks || !data.index || !Array.isArray(data.stockOrder)) return false;
-      if (data.stockOrder.length !== INITIAL_STOCKS.length) return false;
+      if (
+        data.stockOrder.length === 0 ||
+        data.stockOrder.some((ticker) => typeof ticker !== 'string' || !data.stocks[ticker]) ||
+        new Set(data.stockOrder).size !== data.stockOrder.length
+      ) return false;
 
       this.day = data.day;
       this.currentDate = data.currentDate || CONFIG.START_DATE_ISO;
@@ -1827,6 +2112,12 @@
       for (const ticker of this.stockOrder) {
         const s = this.stocks[ticker];
         if (s) {
+          s.companyId = s.companyId || s.ticker;
+          s.listedDateISO = s.listedDateISO || CONFIG.START_DATE_ISO;
+          s.financialReports = Array.isArray(s.financialReports) ? s.financialReports : [];
+          s.lateReportStreak = Number(s.lateReportStreak) || 0;
+          s.missingReportStreak = Number(s.missingReportStreak) || 0;
+          s.lastProcessedFiscalYear = Number.isFinite(s.lastProcessedFiscalYear) ? s.lastProcessedFiscalYear : null;
           s.dailyCandles = this._expandCandles(s.dailyCandles, true);
           s.intradayCandles = this._expandCandles(s.intradayCandles, false);
         }
@@ -1841,25 +2132,36 @@
       this.orderSeq = data.orderSeq || 1;
       this.tradeHistory = data.tradeHistory || [];
       this.dividendHistory = data.dividendHistory || [];
+      this.corporateActionHistory = Array.isArray(data.corporateActionHistory) ? data.corporateActionHistory : [];
+      this.ipoSchedules = data.ipoSchedules || {};
+      this.nextListingId = Number(data.nextListingId) || INITIAL_STOCKS.length + 1;
       this.lastDaySummary = data.lastDaySummary || null;
       this.dayStartNetWorth = data.dayStartNetWorth ?? CONFIG.STARTING_CASH;
 
       this.orderBooks = {};
       for (let i = 0; i < Math.min(8, this.stockOrder.length); i++) {
         const t = this.stockOrder[i];
-        this.orderBooks[t] = OrderBook.createOrderBook(this.stocks[t], 6);
+        this.orderBooks[t] = OrderBook.createOrderBook(this.stocks[t], 7);
       }
+      this._pruneDailyHistory();
       return true;
     }
 
     saveToStorage() {
       if (!SaveStorage) return;
-      SaveStorage.saveAuto(this.getSnapshot());
+      return SaveStorage.saveAuto(this.getSnapshot());
     }
 
     loadFromStorage() {
       if (!SaveStorage) return false;
       const env = SaveStorage.loadAuto();
+      if (!env || !env.data) return false;
+      return this.applySnapshot(env.data);
+    }
+
+    async loadFullFromStorage() {
+      if (!SaveStorage) return false;
+      const env = await SaveStorage.loadFullAuto();
       if (!env || !env.data) return false;
       return this.applySnapshot(env.data);
     }
@@ -1869,5 +2171,6 @@
     MarketEngine,
     isDividendDay,
     getNextDividendDay,
+    getNextDividendEvent,
   });
 })();

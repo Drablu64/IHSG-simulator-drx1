@@ -29,7 +29,7 @@ function tierBaseLot(tier) {
   return 340; // penny
 }
 
-function createOrderBook(stock, levels = 6) {
+function createOrderBook(stock, levels = 7) {
   const base = tierBaseLot(stock.tier);
   const bids = [];
   const asks = [];
@@ -53,7 +53,7 @@ function createOrderBook(stock, levels = 6) {
   return normalizeBookLimits({ bids, asks, lastPulse: 0 }, stock, levels);
 }
 
-function normalizeBookLimits(book, stock, levels = 6) {
+function normalizeBookLimits(book, stock, levels = 7) {
   const { CONFIG } = window.IHSG;
   const base = tierBaseLot(stock.tier);
 
@@ -117,7 +117,7 @@ function normalizeBookLimits(book, stock, levels = 6) {
 // Perbarui antrean Bid/Ask dengan cepat (dipanggil setiap ~450ms saat sesi berjalan)
 // Mengembalikan sinyal tekanan order (-1 s/d +1) yang bisa ikut memicu arah pergerakan harga.
 function pulseOrderBook(book, stock, eventMod) {
-  const levels = book.bids.length || 6;
+  const levels = book.bids.length || 7;
   const base = tierBaseLot(stock.tier);
   const bias = ((eventMod && eventMod.driftAdd) || 0) * 35 + ((eventMod && eventMod.foreignBias) || 0) * 0.14;
   const clampedBias = Math.max(-0.28, Math.min(0.28, bias));
@@ -200,7 +200,7 @@ function getOrderBookStats(book, stock) {
 
 // Reaksi cepat order book ketika pemain eksekusi order
 function applyPlayerOrderToBook(book, stock, side, lots) {
-  const levels = book.bids.length || 6;
+  const levels = book.bids.length || 7;
   if (side === 'buy') {
     // Beli memakan antrean Ask terdepan
     let rem = lots;
@@ -248,7 +248,7 @@ function mergePlayerOrdersIntoDisplay(book, openOrders, ticker) {
     freq: r.freq + (myAsks[r.price] ? 1 : 0),
   }));
 
-  // Jika ada order limit pemain di harga yang di luar 6 level standar, selipkan info agar tetap terlihat
+  // Jika ada order limit pemain di harga yang di luar 7 level standar, selipkan info agar tetap terlihat
   const bidPrices = new Set(bids.map((b) => b.price));
   for (const [pStr, myLots] of Object.entries(myBids)) {
     const p = Number(pStr);
@@ -338,7 +338,7 @@ function sweepOrderBook(book, stock, side, requestedLots, limitPrice = null, mut
       }
     }
 
-    // 2. Jika order lebih besar dari 6 level terlihat, lanjut sapu level tersembunyi sampai ARA / limitPrice
+    // 2. Jika order lebih besar dari 7 level terlihat, lanjut sapu level tersembunyi sampai ARA / limitPrice
     let cursor = levels > 0 ? book.asks[levels - 1].price : startPrice;
     let extraStep = 0;
     while (remaining > 0 && extraStep < 60) {
@@ -452,7 +452,7 @@ function sweepOrderBook(book, stock, side, requestedLots, limitPrice = null, mut
     }
     if (priceAfter !== savedPrice) {
       // Buat likuiditas baru tipis di belakang harga hasil sweep agar spread tetap realistis
-      const lv = book.bids.length || 6;
+      const lv = book.bids.length || 7;
       for (let i = 0; i < lv; i++) {
         if (side === 'buy') {
           if (book.bids[i]) book.bids[i].lots = Math.max(20, Math.round(base * (0.28 + Math.random() * 0.35)));
@@ -463,7 +463,7 @@ function sweepOrderBook(book, stock, side, requestedLots, limitPrice = null, mut
         }
       }
     }
-    normalizeBookLimits(book, tempStock, book.bids.length || 6);
+    normalizeBookLimits(book, tempStock, book.bids.length || 7);
   }
 
   return {
@@ -541,6 +541,10 @@ function buildFullPriceLadder(book, stock, openOrders = []) {
     });
   }
 
+  rows.sort((a, b) => {
+    const distance = Math.abs(a.price - stock.price) - Math.abs(b.price - stock.price);
+    return distance || b.price - a.price;
+  });
   return rows;
 }
 
