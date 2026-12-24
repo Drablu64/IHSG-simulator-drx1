@@ -35,7 +35,7 @@ function createOrderBook(stock, levels = 7) {
   const asks = [];
 
   for (let i = 0; i < levels; i++) {
-    const bidPrice = stepPriceDown(stock.price, i);
+    const bidPrice = stepPriceDown(stock.price, i + 1);
     const askPrice = stepPriceUp(stock.price, i + 1);
     const depthFactor = 0.65 + (i * 0.14) + Math.random() * 0.9;
     bids.push({
@@ -86,7 +86,7 @@ function normalizeBookLimits(book, stock, levels = 7) {
       book.asks[i].lots = 0;
       book.asks[i].freq = 0;
     } else {
-      bidCursor = i === 0 ? stock.price : stepPriceDown(stock.price, i);
+      bidCursor = stepPriceDown(stock.price, i + 1);
       askCursor = stepPriceUp(stock.price, i + 1);
 
       if (bidCursor < stock.arb) {

@@ -38,6 +38,7 @@
   let lastFrameTs = null;
   let lastChartFrameTs = 0;
   let orderBookIntervalId = null;
+  let orderBookPulseIntervalId = null;
 
   // Screener filter state
   let searchQuery = '';
@@ -1258,12 +1259,17 @@
 
   function startTimerLoop() {
     if (!orderBookIntervalId) {
-      // Detak cepat Order Book setiap 280ms agar antrean Bid/Offer terasa super responsif
+      // Refresh both order-book panels frequently enough to follow live matches.
       orderBookIntervalId = setInterval(() => {
         if (engine.sessionState === 'running') {
-          engine.pulseOrderBooks(selectedOrderTicker);
           renderOrderBook();
+          renderFullOrderBookTab();
         }
+      }, 100);
+    }
+    if (!orderBookPulseIntervalId) {
+      orderBookPulseIntervalId = setInterval(() => {
+        if (engine.sessionState === 'running') engine.pulseOrderBooks(selectedOrderTicker);
       }, 280);
     }
     if (simRafId) return;
@@ -1349,6 +1355,10 @@
     if (orderBookIntervalId) {
       clearInterval(orderBookIntervalId);
       orderBookIntervalId = null;
+    }
+    if (orderBookPulseIntervalId) {
+      clearInterval(orderBookPulseIntervalId);
+      orderBookPulseIntervalId = null;
     }
   }
 
