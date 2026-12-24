@@ -1060,6 +1060,15 @@
       $('info-dividend').textContent = 'Div: Tidak rutin';
     }
     $('info-limits').textContent = `ARB: ${formatIDR(s.arb)} · ARA: ${formatIDR(s.ara)} · Kap: ${formatCompactIDR(s.price * s.sharesOutstanding)}`;
+    const outstandingLots = Math.floor(s.sharesOutstanding / CONFIG.LOT_SIZE);
+    const freeFloatLots = s.freeFloatLots ?? Math.floor((s.freeFloatPct || CONFIG.BEI_FREE_FLOAT_MIN_PCT) * s.sharesOutstanding / (100 * CONFIG.LOT_SIZE));
+    $('info-ownership').textContent =
+      `Saham beredar: ${formatNumber(s.sharesOutstanding)} lembar (${formatNumber(outstandingLots)} lot) · ` +
+      `Free Float: ${Number(s.freeFloatPct || CONFIG.BEI_FREE_FLOAT_MIN_PCT).toFixed(1)}% (${formatNumber(freeFloatLots)} lot)`;
+    const holders = (s.majorShareholders || []).filter((holder) => holder.pct >= 5);
+    $('info-shareholders').textContent = holders.length
+      ? `Pemegang ≥5%: ${holders.map((holder) => `${holder.name} ${holder.pct.toFixed(1)}%`).join(' · ')}`
+      : 'Pemegang ≥5%: Tidak ada pemegang tercatat';
 
     const { report, upcoming } = Financials.getLatestReleasedReport(s, engine.currentDate);
     const stEl = $('lk-status');
