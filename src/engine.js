@@ -987,7 +987,7 @@
 
     // Update harga mikro untuk 1/N detik simulasi (agar pergerakan harga halus di layar)
     _stepMarketPrices(dtFraction = 1) {
-      const volScale = 2.7 * Math.sqrt(dtFraction / CONFIG.TICKS_PER_DAY);
+      const volScale = 3.4 * 1.25 * Math.sqrt(dtFraction / CONFIG.TICKS_PER_DAY);
 
       const macro = getMacroState(this.macroState);
       const ihsg30dRet = this._getIndexTrailingReturnPct(22);
@@ -1010,11 +1010,14 @@
       }
       const marketVolRegime = this._volRegime;
 
-      // Osilasi mikro diperkuat +40% (0.0022 * 1.4 = 0.00308)
-      const marketPulse = gaussianRandom() * (0.00308 * combinedVolMult * volScale);
+      // Gerak pasar bersama diperbesar per state agar IHSG lebih responsif tanpa menaikkan shock idiosinkratik.
+      const marketPulse = gaussianRandom() * (0.00308 * macro.indexVolMult * combinedVolMult * volScale);
 
       let totalTickVol = 0;
       let totalForeignDelta = 0;
+      const indexDayReturnPct = this.index.prevClose > 0
+        ? (this.index.value - this.index.prevClose) / this.index.prevClose
+        : 0;
       const clockStr = tickToDetailedClock(
         this.marketPhase === 'regular' ? this.fractionalTick : this.phaseFractionalTick,
         this.sessionNumber,
@@ -1035,12 +1038,12 @@
         const bookPressure = pressureBook ? (pressureBook.lastPulse || 0) : 0;
         const shock = gaussianRandom() * (s.volatility * 1.288 * mod.volMult * combinedVolMult * volScale);
         const dayReturnPct = s.prevClose > 0 ? (s.price - s.prevClose) / s.prevClose : 0;
-        const meanReversion = Math.abs(dayReturnPct) > 0.08 ? -dayReturnPct * 0.0022 : 0;
+        const meanReversion = -(dayReturnPct - indexDayReturnPct) * 0.008;
         // Counter-pressure intra-menit: setiap tarikan naik/turun dalam 1 menit diuji/di-counter pasar
         // sehingga membentuk wick/shadow alami tanpa membuat pergerakan antar-menit jadi liar.
         const curCandle = s.intradayCandles[s.intradayCandles.length - 1];
         const intraCounter = curCandle && s.price > 0
-          ? ((curCandle.open - s.price) / s.price) * 0.32
+          ? ((curCandle.open - s.price) / s.price) * 0.03
           : 0;
         // Kompensasi ringan volatility drag agar state NORMAL benar-benar seimbang / naik tipis
         const baseDrift = (s.drift * 0.032) + 0.0000035;

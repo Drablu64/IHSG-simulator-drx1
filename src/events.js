@@ -20,6 +20,7 @@ const MACRO_STATES = {
     bullProb: 0.67, // 67:33
     marketDrift: 0.000018, // ~+0.65%/hari sebelum mean-reversion
     volMult: 1.25,
+    indexVolMult: 3.15,
     foreignBias: 0.45,
     minDays: 4,
     maxDays: 9,
@@ -33,6 +34,7 @@ const MACRO_STATES = {
     bullProb: 0.59, // 59:41
     marketDrift: 0.000009, // ~+0.32%/hari
     volMult: 0.98,
+    indexVolMult: 3.6,
     foreignBias: 0.28,
     minDays: 8,
     maxDays: 18,
@@ -46,6 +48,7 @@ const MACRO_STATES = {
     bullProb: 0.51, // Rasio dasar 51:49!
     marketDrift: 0.000001, // Sangat tipis, naik-turun seimbang
     volMult: 1.0,
+    indexVolMult: 3.0,
     foreignBias: 0.02,
     minDays: 10,
     maxDays: 22,
@@ -59,6 +62,7 @@ const MACRO_STATES = {
     bullProb: 0.42, // 42:58
     marketDrift: -0.000011, // ~-0.40%/hari
     volMult: 1.18,
+    indexVolMult: 3.3,
     foreignBias: -0.28,
     minDays: 7,
     maxDays: 15,
@@ -72,6 +76,7 @@ const MACRO_STATES = {
     bullProb: 0.34, // 34:66
     marketDrift: -0.000022, // ~-0.79%/hari
     volMult: 1.32,
+    indexVolMult: 3.6,
     foreignBias: -0.52,
     minDays: 6,
     maxDays: 13,
@@ -85,6 +90,7 @@ const MACRO_STATES = {
     bullProb: 0.25, // 25:75
     marketDrift: -0.000034, // ~-1.22%/hari
     volMult: 1.52,
+    indexVolMult: 4.0,
     foreignBias: -0.75,
     minDays: 3,
     maxDays: 7,
