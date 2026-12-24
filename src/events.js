@@ -2,13 +2,13 @@
 // Mendukung:
 // - Kondisi Makro Ekonomi global/domestik (berubah berkala & pengaruhi arah pasar, Foreign Flow, serta rasio berita)
 // - Rasio berita baik:buruk default 51:49 saat kondisi NORMAL (bisa bergeser sesuai Macro State)
-// - Berita Harian, Berita Jangka Panjang (multi-hari), Rumor, Spekulasi, Bandar (maks 2/hari), Foreign Flow
+// - Berita Harian, Berita Jangka Panjang (multi-hari), Rumor, Spekulasi, Bandar (maks 8/hari), Foreign Flow
 (function () {
 window.IHSG = window.IHSG || {};
 
 const EVENT_TYPES = ['BERITA', 'RUMOR', 'SPEKULASI', 'BANDAR', 'FOREIGN'];
 const MIN_BANDAR_PER_DAY = 1;
-const MAX_BANDAR_PER_DAY = 3;
+const MAX_BANDAR_PER_DAY = 8;
 const ARCHIVE_RETENTION_DAYS = 3;
 
 const MACRO_STATES = {
@@ -319,7 +319,7 @@ function generateRandomEvent(engine, tickClock) {
     };
   }
 
-  // Minimal 1 dan maksimal 3 berita BANDAR per hari bursa
+  // Minimal 1 dan maksimal 8 berita BANDAR per hari bursa
   if (canSpawnBandar && (needBandarToday || (roll >= 0.14 && roll < 0.28))) {
     engine.bandarEventsToday = (engine.bandarEventsToday || 0) + 1;
     const candidates = engine.stockOrder.filter((t) => {
