@@ -318,6 +318,9 @@
     for (const { s, chg, chgPct, weight } of visibleItems) {
       const btn = document.createElement('button');
       btn.className = `instrument-card ${selectedChartTicker === s.ticker ? 'active' : ''}`;
+      btn.dataset.ticker = s.ticker;
+      btn.dataset.price = String(s.price);
+      btn.dataset.change = String(chg);
       const divBadge = isDividendDay(s, engine.day, engine.currentDate) ? '<span class="badge-div">DIV</span>' : '';
       const limitBadge = s.limitStatus !== 'normal' ? `<span class="badge-limit ${s.limitStatus}">${s.limitStatus}</span>` : '';
       const tierBadge = (s.tier === 'penny' || s.tier === 'smallcap')
@@ -371,6 +374,24 @@
 
     list.innerHTML = '';
     list.appendChild(frag);
+  }
+
+  function updateMarketListPrices() {
+    document.querySelectorAll('#stock-list .instrument-card[data-ticker]').forEach((card) => {
+      const s = engine.stocks[card.dataset.ticker];
+      if (!s) return;
+
+      const chg = s.price - s.prevClose;
+      if (card.dataset.price === String(s.price) && card.dataset.change === String(chg)) return;
+
+      card.dataset.price = String(s.price);
+      card.dataset.change = String(chg);
+      card.querySelector('.ic-price').textContent = formatIDR(s.price);
+      const changeEl = card.querySelector('.ic-change');
+      const chgPct = s.prevClose > 0 ? (chg / s.prevClose) * 100 : 0;
+      changeEl.textContent = `${chg >= 0 ? '+' : ''}${formatNumber(chg, 0)} (${formatSignedPct(chgPct)})`;
+      changeEl.className = `ic-change mono ${directionClass(chg)}`;
+    });
   }
 
   function getActiveInstrument() {
@@ -1289,6 +1310,7 @@
       lastFrameTs = now;
 
       const res = engine.stepHighSpeed(dtSec, selectedOrderTicker);
+      updateMarketListPrices();
 
       if (res.filledOrders && res.filledOrders.length > 0) {
         for (const fo of res.filledOrders) {
