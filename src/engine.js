@@ -2100,7 +2100,7 @@
       return this.orderBooks[ticker];
     }
 
-    // Fast-forward with coarser market steps and yield regularly so the UI stays responsive.
+    // Sample each one-second candle twice during fast-forward to retain natural wicks.
     async skipCurrentDay() {
       if (this.sessionState === 'closed') {
         return { ok: false, error: 'Hari bursa ini sudah ditutup. Lanjut ke hari berikutnya.' };
@@ -2111,7 +2111,7 @@
       let haltTriggered = false;
       let suspended = false;
       let safetyCounter = 0;
-      const SUB_DT = 1;
+      const SUB_DT = 0.5;
       const totalExpectedSec = CONFIG.PRE_OPEN_TICKS + CONFIG.TICKS_PER_DAY + CONFIG.PRE_CLOSE_TICKS + CONFIG.HALT_DURATION_SEC * 4 + 30;
       const maxLoops = Math.ceil(totalExpectedSec / SUB_DT);
 
