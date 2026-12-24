@@ -1090,7 +1090,8 @@
           * (requestedLots / freeFloatLots) * 0.25;
         const targetPrice = roundToTick(s.price * (1 + rawReturn + flowImpact));
         const nextPrice = Math.max(s.arb, Math.min(s.ara, targetPrice));
-        s.pendingMarketReturn = 0;
+        // Keep sub-tick movement until it accumulates enough to produce a real price change.
+        s.pendingMarketReturn = nextPrice === s.price ? rawReturn : 0;
         const volDelta = match.filledLots;
         const tradeValue = Math.round(volDelta * CONFIG.LOT_SIZE * nextPrice);
         totalTickVol += volDelta;
@@ -1139,26 +1140,32 @@
       this.displayIndexValue = this.index.value;
     }
 
-    _runMarketUpdates(dtSec, priceScale = 1, matchOrders = false, activeTicker = null) {
-      const stepSec = CONFIG.MARKET_UPDATE_STEP_SEC;
+    _runMarketUpdates(
+      dtSec,
+      priceScale = 1,
+      matchOrders = false,
+      activeTicker = null,
+      stepSec = CONFIG.MARKET_UPDATE_STEP_SEC
+    ) {
       this.batchAccumulator += dtSec;
       const filledOrders = [];
-      let updates = 0;
+      const updates = Math.floor((this.batchAccumulator + 1e-10) / stepSec);
 
-      while (this.batchAccumulator + 1e-10 >= stepSec) {
-        this.batchAccumulator = Math.max(0, this.batchAccumulator - stepSec);
+      if (updates > 0) {
+        const elapsedSec = updates * stepSec;
+        this.batchAccumulator = Math.max(0, this.batchAccumulator - elapsedSec);
         this.pulseOrderBooks(activeTicker);
-        this._stepMarketPrices(stepSec * priceScale);
+        this._stepMarketPrices(elapsedSec * priceScale);
         if (matchOrders) filledOrders.push(...this._matchOpenOrders());
-        updates += 1;
       }
 
       return { updates, filledOrders };
     }
 
-    // Simulasi harga memakai langkah tetap 2,0833 ms; UI dirender terpisah sesuai refresh layar.
-    stepHighSpeed(dtSecRaw, activeTicker = null) {
-      const dtSec = Math.min(0.1, Math.max(0.001, Number(dtSecRaw) || 0.016));
+    // Track 2,0833 ms simulation steps, aggregating due work into one price update per frame.
+    stepHighSpeed(dtSecRaw, activeTicker = null, marketUpdateStepSec = CONFIG.MARKET_UPDATE_STEP_SEC) {
+      const maxStepSec = Math.max(0.1, marketUpdateStepSec);
+      const dtSec = Math.min(maxStepSec, Math.max(0.001, Number(dtSecRaw) || 0.016));
 
       if (this.sessionState === 'halted') {
         this.fractionalTick += dtSec;
@@ -1176,7 +1183,7 @@
 
       if (this.marketPhase === 'preopen') {
         this.phaseFractionalTick = Math.min(CONFIG.PRE_OPEN_TICKS, this.phaseFractionalTick + dtSec);
-        const marketUpdate = this._runMarketUpdates(dtSec, 0.35, false, activeTicker);
+        const marketUpdate = this._runMarketUpdates(dtSec, 0.35, false, activeTicker, marketUpdateStepSec);
         if (marketUpdate.updates > 0) {
           this.displayIndexValue = this.index.value; // Sinkron 100% dengan harga asli simulasi
           this.txPerMin = Math.round(650_000 * (0.85 + Math.random() * 0.3));
@@ -1195,7 +1202,7 @@
 
       if (this.marketPhase === 'preclose') {
         this.phaseFractionalTick = Math.min(CONFIG.PRE_CLOSE_TICKS, this.phaseFractionalTick + dtSec);
-        const marketUpdate = this._runMarketUpdates(dtSec, 0.14, false, activeTicker);
+        const marketUpdate = this._runMarketUpdates(dtSec, 0.14, false, activeTicker, marketUpdateStepSec);
         if (marketUpdate.updates > 0) {
           // Pre-closing lembut agar harga penutupan wajar (tidak liar melebihi +/-1%)
           this.displayIndexValue = this.index.value; // Sinkron 100% dengan harga asli simulasi
@@ -1215,7 +1222,7 @@
 
       this.fractionalTick = Math.min(CONFIG.TICKS_PER_DAY, this.fractionalTick + dtSec);
 
-      const marketUpdate = this._runMarketUpdates(dtSec, 1, true, activeTicker);
+      const marketUpdate = this._runMarketUpdates(dtSec, 1, true, activeTicker, marketUpdateStepSec);
       const filledOrders = marketUpdate.filledOrders;
       if (marketUpdate.updates > 0) {
         const macro = getMacroState(this.macroState);
@@ -2089,11 +2096,8 @@
       return this.orderBooks[ticker];
     }
 
-    // Fast-forward seluruh sisa hari bursa secara IDENTIK dengan loop live (stepHighSpeed)
-    // Setiap 1 detik/menit disimulasikan penuh dengan 8 micro-batch (0.125s) sehingga:
-    // - Wick candlestick terbentuk 100% alami sama persis seperti live
-    // - Pre-Opening, Sesi I, Sesi II, Pre-Closing, berita, bandar, foreign, ARA/ARB, limit match, dan halt jalan normal
-    skipCurrentDay() {
+    // Fast-forward with coarser market steps and yield regularly so the UI stays responsive.
+    async skipCurrentDay() {
       if (this.sessionState === 'closed') {
         return { ok: false, error: 'Hari bursa ini sudah ditutup. Lanjut ke hari berikutnya.' };
       }
@@ -2103,7 +2107,7 @@
       let haltTriggered = false;
       let suspended = false;
       let safetyCounter = 0;
-      const SUB_DT = 0.125;
+      const SUB_DT = 1;
       const totalExpectedSec = CONFIG.PRE_OPEN_TICKS + CONFIG.TICKS_PER_DAY + CONFIG.PRE_CLOSE_TICKS + CONFIG.HALT_DURATION_SEC * 4 + 30;
       const maxLoops = Math.ceil(totalExpectedSec / SUB_DT);
 
@@ -2115,7 +2119,7 @@
           this.startSession2();
         }
 
-        const res = this.stepHighSpeed(SUB_DT);
+        const res = this.stepHighSpeed(SUB_DT, null, SUB_DT);
         if (res.spawnedEvent) {
           eventsToday.push(res.spawnedEvent);
         }
@@ -2136,6 +2140,7 @@
         if (res.closed) {
           break;
         }
+        await new Promise((resolve) => setTimeout(resolve, 0));
       }
 
       if (this.sessionState !== 'closed') {

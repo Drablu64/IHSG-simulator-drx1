@@ -1288,7 +1288,7 @@
 
   function startTimerLoop() {
     if (!orderBookIntervalId) {
-      // Refresh displayed order books once per browser frame; simulation data updates independently at 480 Hz.
+      // Refresh displayed order books once per browser frame; market calculations batch elapsed 480 Hz steps.
       orderBookIntervalId = setInterval(() => {
         if (engine.sessionState === 'running') {
           renderOrderBook();
@@ -1495,25 +1495,37 @@
     });
 
     // Skip Hari (fast-forward penuh sampai 16:00 WIB)
-    $('btn-skip-day').addEventListener('click', () => {
+    $('btn-skip-day').addEventListener('click', async () => {
       if (engine.sessionState === 'closed') return;
       stopTimerLoop();
-      const res = engine.skipCurrentDay();
-      if (!res.ok) {
-        showToast(res.error || 'Tidak dapat melakukan skip hari.', 'error');
-        return;
-      }
-      engine.saveToStorage();
-      renderAll();
+      const skipButton = $('btn-skip-day');
+      const sessionButton = $('btn-session-toggle');
+      skipButton.disabled = true;
+      skipButton.textContent = 'Memproses...';
+      sessionButton.disabled = true;
 
-      const extraNotes = [];
-      if (res.eventsToday && res.eventsToday.length > 0) extraNotes.push(`${res.eventsToday.length} berita`);
-      if (res.filledOrders && res.filledOrders.length > 0) extraNotes.push(`${res.filledOrders.length} order match`);
-      if (res.haltTriggered) extraNotes.push('sempat Trading Halt');
-      if (res.suspended) extraNotes.push('SUSPEND');
-      const noteStr = extraNotes.length ? ` (${extraNotes.join(', ')})` : '';
-      showToast(`Skip selesai: ${formatShortDate(engine.currentDate)}${noteStr}.`, 'info');
-      openDayEndModal(res.summary);
+      try {
+        const res = await engine.skipCurrentDay();
+        if (!res.ok) {
+          showToast(res.error || 'Tidak dapat melakukan skip hari.', 'error');
+          return;
+        }
+        engine.saveToStorage();
+        renderAll();
+
+        const extraNotes = [];
+        if (res.eventsToday && res.eventsToday.length > 0) extraNotes.push(`${res.eventsToday.length} berita`);
+        if (res.filledOrders && res.filledOrders.length > 0) extraNotes.push(`${res.filledOrders.length} order match`);
+        if (res.haltTriggered) extraNotes.push('sempat Trading Halt');
+        if (res.suspended) extraNotes.push('SUSPEND');
+        const noteStr = extraNotes.length ? ` (${extraNotes.join(', ')})` : '';
+        showToast(`Skip selesai: ${formatShortDate(engine.currentDate)}${noteStr}.`, 'info');
+        openDayEndModal(res.summary);
+      } finally {
+        skipButton.textContent = 'Skip Hari ⏭';
+        skipButton.disabled = engine.sessionState === 'closed';
+        renderHud();
+      }
     });
 
     $('btn-reset').addEventListener('click', async () => {
