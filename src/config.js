@@ -20,8 +20,8 @@ const CONFIG = {
   TICKS_PER_DAY: 360, // Total perdagangan reguler 1 hari bursa = 2 sesi (6 menit simulasi)
   MARKET_UPDATE_STEP_SEC: 1 / 480, // Resolusi waktu pasar 2,0833 ms; kalkulasi harga dibatch per frame
   MARKET_VOLATILITY_MULTIPLIER: 1.5, // Pergerakan moderat agar perubahan harga lebih terlihat
-  INTRABAR_VOLATILITY_MULTIPLIER: 4.25, // Ayunan aktual dalam candle 70% lebih besar dari faktor sebelumnya
-  INTRABAR_REVERSION_RATE: 4.25, // Menjaga harga close tetap terkendali dalam candle yang sama
+  INTRABAR_VOLATILITY_MULTIPLIER: 2.5, // Memperbesar ayunan harga aktual di dalam candle
+  INTRABAR_REVERSION_RATE: 2.5, // Menahan perubahan close dengan menarik harga kembali ke open candle
   INTRADAY_CANDLE_TICKS: 1, // 1 candle intraday = 1 detik simulasi = 1 menit bursa (180 candle/sesi, 360/hari)
   START_DATE_ISO: '2027-01-01', // Hari bursa pertama tahun 2027 (Jumat, 1 Januari 2027)
   WARMUP_TRADING_DAYS: 252, // 1 tahun hari bursa riwayat awal (1999)
