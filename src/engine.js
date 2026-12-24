@@ -987,7 +987,8 @@
 
     // Update harga mikro untuk 1/N detik simulasi (agar pergerakan harga halus di layar)
     _stepMarketPrices(dtFraction = 1) {
-      const volScale = 3.4 * 1.25 * Math.sqrt(dtFraction / CONFIG.TICKS_PER_DAY);
+      const volScale = 3.4 * 1.25 * CONFIG.MARKET_VOLATILITY_MULTIPLIER
+        * Math.sqrt(dtFraction / CONFIG.TICKS_PER_DAY);
 
       const macro = getMacroState(this.macroState);
       const ihsg30dRet = this._getIndexTrailingReturnPct(22);
