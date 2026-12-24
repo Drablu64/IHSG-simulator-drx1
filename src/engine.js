@@ -908,8 +908,8 @@
       for (const ticker of this.stockOrder) {
         const s = this.stocks[ticker];
         const mod = getEventModifiersForStock(this.activeEvents, s);
-        const book = this.orderBooks[ticker];
-        const bookPressure = book ? (book.lastPulse || 0) : 0;
+        const pressureBook = this.orderBooks[ticker];
+        const bookPressure = pressureBook ? (pressureBook.lastPulse || 0) : 0;
         const shock = gaussianRandom() * (s.volatility * 1.288 * mod.volMult * combinedVolMult * volScale);
         const dayReturnPct = s.prevClose > 0 ? (s.price - s.prevClose) / s.prevClose : 0;
         const meanReversion = Math.abs(dayReturnPct) > 0.08 ? -dayReturnPct * 0.0022 : 0;
@@ -934,60 +934,61 @@
         ) * dtFraction;
 
         const rawReturn = driftTotal + marketPulse + shock;
-        let nextPrice = roundToTick(s.price * (1 + rawReturn));
-        nextPrice = Math.min(s.ara, Math.max(s.arb, nextPrice));
 
-        // Volatilitas volume lot per tick (sangat dinamis: sepi ~100rb lot <-> ramai 1jt-3jt+ lot)
+        // Generated market activity is executed against the same book used by player orders.
         const baseLot = s.tier === 'bluechip' ? 520 : s.tier === 'midcap' ? 280 : s.tier === 'smallcap' ? 160 : 110;
         const stockBurst = Math.random() < 0.10 ? (1.8 + Math.random() * 2.8) : (0.25 + Math.exp(gaussianRandom() * 0.55) * 0.65);
         const marketVolSurge = Math.min(6.0, marketVolRegime * (1 + Math.abs(rawReturn) * 380) * mod.volMult * macro.volMult * stockBurst);
-        const volDelta = Math.max(5, Math.round(baseLot * dtFraction * marketVolSurge));
+        const requestedLots = Math.max(5, Math.round(baseLot * dtFraction * marketVolSurge));
+        const marketSide = s.limitStatus === 'ARA'
+          ? 'sell'
+          : (s.limitStatus === 'ARB' ? 'buy' : (rawReturn >= 0 ? 'buy' : 'sell'));
+        const book = this.orderBooks[ticker]
+          || (this.orderBooks[ticker] = OrderBook.createOrderBook(s, 7));
+        const match = OrderBook.sweepOrderBook(book, s, marketSide, requestedLots, null, true);
+        if (match.filledLots <= 0) continue;
+
+        const nextPrice = match.priceAfter;
+        const volDelta = match.filledLots;
+        const tradeValue = Math.round(match.grossValue);
         totalTickVol += volDelta;
-
-        if (s.tier === 'bluechip' || s.tier === 'midcap') {
-          const flowScale = s.tier === 'bluechip' ? 0.28 : 0.12;
-          const foreignDir = (macro.foreignBias * 0.55) + ((mod.foreignBias || 0) * 0.55) + (rawReturn * 45) + gaussianRandom() * 0.35;
-          const foreignVal = Math.round(volDelta * CONFIG.LOT_SIZE * nextPrice * flowScale * Math.max(-1, Math.min(1, foreignDir)));
-          s.foreignNet += foreignVal;
-          totalForeignDelta += foreignVal;
-        }
-
-        const tickVal = Math.round(volDelta * CONFIG.LOT_SIZE * nextPrice);
-        s.tradeValue = (s.tradeValue || 0) + tickVal;
-        s.domesticNet = (s.domesticNet || 0) + (rawReturn >= 0 ? Math.round(tickVal * 0.22) : -Math.round(tickVal * 0.22));
-        this.index.tradeValue = (this.index.tradeValue || 0) + tickVal;
-        this.index.domesticNet = (this.index.domesticNet || 0) + (rawReturn >= 0 ? Math.round(tickVal * 0.22) : -Math.round(tickVal * 0.22));
-
-        if (nextPrice !== s.price || Math.random() < 0.018) {
-          const pushAll = this.runningTrades.length === 0 || Math.random() < 0.25;
-          const side = nextPrice > s.price ? 'HAKA' : (nextPrice < s.price ? 'HAKI' : (rawReturn >= 0 ? 'HAKA' : 'HAKI'));
-          const chgPct = s.prevClose > 0 ? ((nextPrice - s.prevClose) / s.prevClose) * 100 : 0;
-          const trade = {
-            clock: clockStr,
-            ticker: s.ticker,
-            price: nextPrice,
-            chgPct,
-            lots: Math.max(1, Math.round(volDelta * (0.15 + Math.random() * 0.45))),
-            side,
-          };
-          if (this.runningTrades.length === 0 || Math.random() < 0.25) {
-            this.runningTrades.unshift(trade);
-            if (this.runningTrades.length > 36) this.runningTrades.length = 36;
-          }
-          const stArr = this.stockTrades[s.ticker] || (this.stockTrades[s.ticker] = []);
-          stArr.unshift(trade);
-          if (stArr.length > 20) stArr.length = 20;
-        }
-
         s.price = nextPrice;
         if (nextPrice > s.high) s.high = nextPrice;
         if (nextPrice < s.low) s.low = nextPrice;
         s.volume += volDelta;
         this._updateLimitStatus(s);
-        if (book) {
-          OrderBook.normalizeBookLimits(book, s, 6);
+
+        if (s.tier === 'bluechip' || s.tier === 'midcap') {
+          const flowScale = s.tier === 'bluechip' ? 0.28 : 0.12;
+          const foreignDir = (macro.foreignBias * 0.55) + ((mod.foreignBias || 0) * 0.55) + (rawReturn * 45) + gaussianRandom() * 0.35;
+          const foreignVal = Math.round(tradeValue * flowScale * Math.max(-1, Math.min(1, foreignDir)));
+          s.foreignNet += foreignVal;
+          totalForeignDelta += foreignVal;
         }
+
+        s.tradeValue = (s.tradeValue || 0) + tradeValue;
+        s.domesticNet = (s.domesticNet || 0) + (marketSide === 'buy' ? Math.round(tradeValue * 0.22) : -Math.round(tradeValue * 0.22));
+        this.index.tradeValue = (this.index.tradeValue || 0) + tradeValue;
+        this.index.domesticNet = (this.index.domesticNet || 0) + (marketSide === 'buy' ? Math.round(tradeValue * 0.22) : -Math.round(tradeValue * 0.22));
         this._updateCurrentIntradayCandle(s, nextPrice, volDelta);
+
+        const chgPct = s.prevClose > 0 ? ((nextPrice - s.prevClose) / s.prevClose) * 100 : 0;
+        const trade = {
+          clock: clockStr,
+          ticker: s.ticker,
+          price: nextPrice,
+          chgPct,
+          lots: volDelta,
+          side: marketSide === 'buy' ? 'HAKA' : 'HAKI',
+        };
+        const stockTape = this.stockTrades[ticker] || (this.stockTrades[ticker] = []);
+        stockTape.unshift(trade);
+        if (stockTape.length > 50) stockTape.length = 50;
+        if (this.runningTrades.length === 0 || Math.random() < 0.25) {
+          this.runningTrades.unshift(trade);
+          if (this.runningTrades.length > 36) this.runningTrades.length = 36;
+        }
+        OrderBook.normalizeBookLimits(book, s, book.bids.length || 7);
       }
 
       this.index.foreignNet += totalForeignDelta;
@@ -1561,13 +1562,15 @@
         const newAvgPrice = ((existing.avgBuyPrice * existingShares) + totalCost) / newTotalShares;
         this.portfolio[ticker] = { lots: existing.lots + execLots, avgBuyPrice: newAvgPrice };
 
-        if (!isRestingLimit && sweep.priceAfter !== s.price) {
-          s.price = sweep.priceAfter;
+        const executionPrice = isRestingLimit ? avgPrice : sweep.priceAfter;
+        if (executionPrice !== s.price) {
+          s.price = executionPrice;
           if (s.price > s.high) s.high = s.price;
           if (s.price < s.low) s.low = s.price;
         }
         s.volume += execLots;
         this._updateLimitStatus(s);
+        OrderBook.normalizeBookLimits(book, s, book.bids.length || 7);
         this._updateCurrentIntradayCandle(s, s.price, execLots);
         this._refreshIndexState(execLots);
 
@@ -1589,7 +1592,7 @@
           realizedPnL: null,
         };
         this.tradeHistory.unshift(record);
-        this._pushPlayerRunningTrade(s, 'HAKA', avgPrice, execLots);
+        this._pushPlayerRunningTrade(s, 'HAKA', s.price, execLots);
         return { record, impact: sweep, filledLots: execLots, unfilledLots: sweep.unfilledLots };
       }
 
@@ -1608,13 +1611,15 @@
       if (remainingLots <= 0) delete this.portfolio[ticker];
       else existing.lots = remainingLots;
 
-      if (!isRestingLimit && sweep.priceAfter !== s.price) {
-        s.price = sweep.priceAfter;
+      const executionPrice = isRestingLimit ? avgPrice : sweep.priceAfter;
+      if (executionPrice !== s.price) {
+        s.price = executionPrice;
         if (s.price > s.high) s.high = s.price;
         if (s.price < s.low) s.low = s.price;
       }
       s.volume += execLots;
       this._updateLimitStatus(s);
+      OrderBook.normalizeBookLimits(book, s, book.bids.length || 7);
       this._updateCurrentIntradayCandle(s, s.price, execLots);
       this._refreshIndexState(execLots);
 
@@ -1636,7 +1641,7 @@
         realizedPnL: realized,
       };
       this.tradeHistory.unshift(record);
-      this._pushPlayerRunningTrade(s, 'HAKI', avgPrice, execLots);
+      this._pushPlayerRunningTrade(s, 'HAKI', s.price, execLots);
       return { record, impact: sweep, filledLots: execLots, unfilledLots: sweep.unfilledLots };
     }
 
