@@ -902,11 +902,23 @@
     let maxLot = 1;
     let displayRows;
     if (fullMode) {
-      displayRows = OrderBook.buildFullPriceLadder(book, s, engine.openOrders).map((row) => ({
-        bid: { price: row.price, lots: row.bidLots, myLots: row.myBid },
-        ask: { price: row.price, lots: row.askLots, myLots: row.myAsk },
-        isLast: row.isLast,
-      }));
+      const ladder = OrderBook.buildFullPriceLadder(book, s, engine.openOrders);
+      const bids = ladder.filter((row) => row.bidLots > 0).sort((a, b) => b.price - a.price);
+      const asks = ladder.filter((row) => row.askLots > 0).sort((a, b) => a.price - b.price);
+      const levels = Math.max(bids.length, asks.length);
+      displayRows = Array.from({ length: levels }, (_, i) => {
+        const bid = bids[i];
+        const ask = asks[i];
+        return {
+          bid: bid
+            ? { price: bid.price, lots: bid.bidLots, myLots: bid.myBid }
+            : { price: s.arb, lots: 0, myLots: 0 },
+          ask: ask
+            ? { price: ask.price, lots: ask.askLots, myLots: ask.myAsk }
+            : { price: s.ara, lots: 0, myLots: 0 },
+          isLast: Boolean(bid?.isLast || ask?.isLast),
+        };
+      });
     } else {
       const levels = Math.max(merged.bids.length, merged.asks.length);
       displayRows = Array.from({ length: levels }, (_, i) => ({
