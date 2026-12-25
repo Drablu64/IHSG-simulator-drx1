@@ -27,6 +27,8 @@ class StockChart {
     this.isDragging = false;
     this.dragStartX = 0;
     this.dragStartOffset = 0;
+    this.activePointers = new Map();
+    this.pinchStart = null;
 
     this._bindEvents();
     this.resize();
@@ -52,6 +54,66 @@ class StockChart {
     this.render();
   }
 
+  _getPlotRelativeX(clientX) {
+    const rect = this.canvas.getBoundingClientRect();
+    const { padLeft, padRight } = this._getLayout();
+    const plotW = Math.max(1, this.width - padLeft - padRight);
+    return Math.max(0, Math.min(1, (clientX - rect.left - padLeft) / plotW));
+  }
+
+  _zoomToCount(nextCount, relX, currentCount, startOffset) {
+    const total = this.allCandles.length;
+    const count = Math.max(12, Math.min(total, nextCount));
+    this.visibleCount = count >= total ? null : count;
+    if (this.visibleCount === null) {
+      this.panOffset = 0;
+    } else {
+      const maxOffset = Math.max(0, total - count);
+      this.panOffset = Math.max(0, Math.min(
+        maxOffset,
+        Math.round(startOffset + (currentCount - count) * (1 - relX))
+      ));
+    }
+    this.candles = this._getVisibleSlice();
+    this._updateHoverIndex();
+    this.render();
+  }
+
+  _startPinch() {
+    const [first, second] = [...this.activePointers.values()];
+    if (!first || !second) return;
+    const distance = Math.hypot(second.x - first.x, second.y - first.y);
+    if (!distance) return;
+    const total = this.allCandles.length;
+    this.pinchStart = {
+      distance,
+      count: this.visibleCount === null ? total : Math.min(total, this.visibleCount),
+      offset: this.panOffset,
+      relX: this._getPlotRelativeX((first.x + second.x) / 2),
+    };
+    this.isDragging = false;
+  }
+
+  _updatePinch() {
+    if (!this.pinchStart) this._startPinch();
+    if (!this.pinchStart) return;
+    const [first, second] = [...this.activePointers.values()];
+    if (!first || !second) return;
+    const distance = Math.hypot(second.x - first.x, second.y - first.y);
+    if (!distance) return;
+    const total = this.allCandles.length;
+    const nextCount = Math.max(12, Math.min(
+      total,
+      Math.round(this.pinchStart.count * this.pinchStart.distance / distance)
+    ));
+    this._zoomToCount(
+      nextCount,
+      this.pinchStart.relX,
+      this.pinchStart.count,
+      this.pinchStart.offset
+    );
+  }
+
   _bindEvents() {
     this._onResize = () => {
       this.resize();
@@ -68,53 +130,41 @@ class StockChart {
       const curCount = this.visibleCount === null ? total : Math.min(total, this.visibleCount);
       const factor = e.deltaY < 0 ? 0.82 : 1.22;
       const nextCount = Math.max(12, Math.min(total, Math.round(curCount * factor)));
-
-      // Pertahankan posisi relatif di bawah kursor
-      const rect = this.canvas.getBoundingClientRect();
-      const { padLeft, padRight } = this._getLayout();
-      const plotW = Math.max(1, this.width - padLeft - padRight);
-      const relX = Math.max(0, Math.min(1, (e.clientX - rect.left - padLeft) / plotW));
-      const rightWeight = 1 - relX;
-      const countDiff = curCount - nextCount;
-
-      this.visibleCount = nextCount >= total ? null : nextCount;
-      if (this.visibleCount === null) {
-        this.panOffset = 0;
-      } else {
-        const maxOffset = Math.max(0, total - nextCount);
-        this.panOffset = Math.max(0, Math.min(maxOffset, Math.round(this.panOffset + countDiff * rightWeight)));
-      }
-
-      this.candles = this._getVisibleSlice();
-      this._updateHoverIndex();
-      this.render();
+      this._zoomToCount(nextCount, this._getPlotRelativeX(e.clientX), curCount, this.panOffset);
     }, { passive: false });
 
-    // Geser (pan) dengan klik & drag
-    this.canvas.addEventListener('mousedown', (e) => {
+    this.canvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      this.canvas.setPointerCapture(e.pointerId);
+      if (this.activePointers.size >= 2) {
+        this._startPinch();
+        return;
+      }
       this.isDragging = true;
       this.dragStartX = e.clientX;
       this.dragStartOffset = this.panOffset;
       this.canvas.style.cursor = 'grabbing';
     });
 
-    window.addEventListener('mouseup', () => {
-      if (this.isDragging) {
-        this.isDragging = false;
-        this.canvas.style.cursor = 'crosshair';
-      }
-    });
+    this.canvas.addEventListener('pointerup', (e) => this._endPointer(e));
+    this.canvas.addEventListener('pointercancel', (e) => this._endPointer(e));
 
     this.canvas.addEventListener('dblclick', () => {
       this.resetZoom();
     });
 
-    this.canvas.addEventListener('mousemove', (e) => {
+    this.canvas.addEventListener('pointermove', (e) => {
       const rect = this.canvas.getBoundingClientRect();
       this.mouseX = e.clientX - rect.left;
       this.mouseY = e.clientY - rect.top;
 
-      if (this.isDragging && this.visibleCount !== null) {
+      if (this.activePointers.has(e.pointerId)) {
+        this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+      if (this.activePointers.size >= 2) {
+        this._updatePinch();
+      } else if (this.isDragging && this.visibleCount !== null) {
         const total = this.allCandles.length;
         const count = Math.max(12, Math.min(total, this.visibleCount));
         const { padLeft, padRight } = this._getLayout();
@@ -130,7 +180,8 @@ class StockChart {
       this.render();
     });
 
-    this.canvas.addEventListener('mouseleave', () => {
+    this.canvas.addEventListener('pointerleave', () => {
+      if (this.activePointers.size) return;
       this.mouseX = null;
       this.mouseY = null;
       this.hoverIndex = -1;
@@ -139,6 +190,23 @@ class StockChart {
     });
 
     this.canvas.style.cursor = 'crosshair';
+  }
+
+  _endPointer(e) {
+    this.activePointers.delete(e.pointerId);
+    if (this.activePointers.size >= 2) {
+      this._startPinch();
+    } else if (this.activePointers.size === 1) {
+      const remaining = this.activePointers.values().next().value;
+      this.pinchStart = null;
+      this.isDragging = true;
+      this.dragStartX = remaining.x;
+      this.dragStartOffset = this.panOffset;
+    } else {
+      this.pinchStart = null;
+      this.isDragging = false;
+      this.canvas.style.cursor = 'crosshair';
+    }
   }
 
   resize() {
