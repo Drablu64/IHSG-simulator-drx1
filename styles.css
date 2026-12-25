@@ -979,7 +979,7 @@ body {
   /* Grafik */
   .chart-canvas-wrap {
     height: 260px;
-    touch-action: pan-y;
+    touch-action: none;
   }
   .chart-toolbar { gap: 8px; }
   .ct-row h2 { font-size: 16px; }
